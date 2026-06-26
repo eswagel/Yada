@@ -178,13 +178,16 @@ Agents should call Yada instead of formatting citations themselves.
 
 Preferred flow:
 
-1. Pass all reliable evidence available: DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
-2. Use `yada batch` for multiple sources; inspect each item in `results` independently.
-3. Treat `status: resolved` as usable citation data.
-4. If a URL alone is unresolved, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already present in the draft or source page.
-5. If Yada resolves from caller-provided fields, `metadata_provider` is `Supplied metadata`; verify those fields came from the source or draft.
-6. Treat `status: unresolved` after evidence-combining as a stop condition for that item. Do not invent missing fields.
-7. Preserve `citation_key`, DOI, arXiv ID, or URL in drafts so future calls refer to the same source.
+1. For bibliography/reference-file tasks or tasks with webpage/documentation/software URLs, run `yada doctor` before resolving sources.
+2. If `doctor` returns `needs_setup`, tell the user Yada still works, but webpage/documentation/software citations are less reliable until Zotero translation-server is configured.
+3. Pass all reliable evidence available: DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
+4. Use `yada batch` for multiple sources; inspect each item in `results` independently.
+5. Treat `warnings` as actionable, especially warnings that Zotero is not configured.
+6. Treat `status: resolved` as usable citation data only after checking provider, title, year, and warnings.
+7. If a URL alone is unresolved, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already present in the draft or source page.
+8. If Yada resolves from caller-provided fields, `metadata_provider` is `Supplied metadata`; verify those fields came from the source or draft.
+9. Treat `status: unresolved` after evidence-combining as a stop condition for that item. Do not invent missing fields.
+10. Preserve `citation_key`, DOI, arXiv ID, or URL in drafts so future calls refer to the same source.
 
 Example response shape:
 
