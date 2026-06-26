@@ -70,6 +70,7 @@ class WebMetadataResolver:
         result["resolved_by"] = "web-metadata"
         result["metadata_provider"] = item.raw.get("metadata_provider", "Crossref")
         result["zotero_item_id"] = None
+        self._merge_supplied_metadata(source, item, result)
         self._classify_pending_fallback_warnings(result["metadata_provider"])
         self._attach_warnings(result)
         if result["metadata_provider"] == "Supplied metadata":
@@ -399,6 +400,25 @@ class WebMetadataResolver:
             self.warning_details.extend(self._pending_fallback_warning_details)
         self._pending_fallback_warnings = []
         self._pending_fallback_warning_details = []
+
+    def _merge_supplied_metadata(self, source: SourceInput, item: ResolvedItem, result: dict[str, Any]) -> None:
+        if result["metadata_provider"] == "Supplied metadata":
+            return
+        provenance = _merge_supplied_metadata(item, source)
+        if not provenance:
+            return
+        result.update(item.as_dict())
+        result.update(provenance)
+        if provenance.get("supplied_fields_used"):
+            used = ", ".join(provenance["supplied_fields_used"])
+            self._add_warning(
+                "supplied_metadata_field_fill",
+                f"Filled missing public metadata fields from caller-supplied input: {used}.",
+                [
+                    "Verify supplied fields against the source before final use.",
+                    "Keep DOI or arXiv identifiers from public metadata as authoritative when present.",
+                ],
+            )
 
 
 class WebMetadataError(RuntimeError):
@@ -884,6 +904,146 @@ def _item_from_supplied_source(source: SourceInput) -> ResolvedItem | None:
     item.formatted_bibliography_entry = _formatted_bibliography(work, authors, source.year)
     item.bibtex = _bibtex(work, citation_key)
     return item
+
+
+def _merge_supplied_metadata(item: ResolvedItem, source: SourceInput) -> dict[str, Any] | None:
+    supplied = _supplied_metadata_fields(source)
+    if not supplied:
+        return None
+
+    used: list[str] = []
+    unused: list[str] = []
+    field_sources = _public_metadata_sources(item)
+    work = _work_from_item(item)
+
+    if supplied.get("authors"):
+        if not item.authors:
+            item.authors = list(supplied["authors"])
+            work["author"] = [_name_to_crossref_author(author) for author in item.authors]
+            field_sources["authors"] = "supplied_fill"
+            used.append("authors")
+        else:
+            unused.append("authors")
+
+    if supplied.get("year"):
+        if not item.year:
+            item.year = supplied["year"]
+            work["published-online"] = {"date-parts": [[item.year]]}
+            field_sources["year"] = "supplied_fill"
+            used.append("year")
+        else:
+            unused.append("year")
+
+    if supplied.get("title"):
+        if not item.title:
+            item.title = supplied["title"]
+            work["title"] = [item.title]
+            field_sources["title"] = "supplied_fill"
+            used.append("title")
+        else:
+            unused.append("title")
+
+    if supplied.get("container"):
+        if not _first(work.get("container-title")):
+            work["container-title"] = [supplied["container"]]
+            field_sources["container"] = "supplied_fill"
+            used.append("container")
+        else:
+            unused.append("container")
+
+    if supplied.get("url"):
+        if not item.url and not work.get("URL"):
+            item.url = supplied["url"]
+            work["URL"] = item.url
+            field_sources["url"] = "supplied_fill"
+            used.append("url")
+        else:
+            unused.append("url")
+
+    for identifier in ("doi", "arxiv"):
+        if supplied.get(identifier):
+            unused.append(identifier)
+
+    if not used and not unused:
+        return None
+
+    item.citation_key = item.citation_key or _citation_key(item.authors, item.title, item.year)
+    item.csl_json = _crossref_to_csl(work, item.citation_key)
+    item.formatted_citation = _formatted_citation(item.authors, item.year) or (f"({item.title})" if item.title else None)
+    item.formatted_bibliography_entry = _formatted_bibliography(work, item.authors, item.year)
+    item.bibtex = _bibtex(work, item.citation_key)
+
+    for field in unused:
+        field_sources[field] = "unused_supplied"
+    metadata_merge = {
+        "fields": field_sources,
+        "supplied_fields_used": used,
+        "supplied_fields_unused": unused,
+    }
+    return {
+        "metadata_merge": metadata_merge,
+        "supplied_fields_used": used,
+        "supplied_fields_unused": unused,
+    }
+
+
+def _supplied_metadata_fields(source: SourceInput) -> dict[str, Any]:
+    supplied: dict[str, Any] = {}
+    if source.authors:
+        supplied["authors"] = list(source.authors)
+    for field in ("year", "title", "container", "url", "doi", "arxiv"):
+        value = getattr(source, field)
+        if value:
+            supplied[field] = value
+    return supplied
+
+
+def _public_metadata_sources(item: ResolvedItem) -> dict[str, str]:
+    sources = {}
+    if item.authors:
+        sources["authors"] = "public"
+    if item.year:
+        sources["year"] = "public"
+    if item.title:
+        sources["title"] = "public"
+    if item.url:
+        sources["url"] = "public"
+    if item.doi:
+        sources["doi"] = "public"
+    if item.raw.get("eprint") or item.raw.get("archivePrefix") == "arXiv":
+        sources["arxiv"] = "public"
+    if _first(_work_from_item(item).get("container-title")):
+        sources["container"] = "public"
+    return sources
+
+
+def _work_from_item(item: ResolvedItem) -> dict[str, Any]:
+    raw = item.raw if isinstance(item.raw, dict) else {}
+    csl = item.csl_json if isinstance(item.csl_json, dict) else {}
+    container = (
+        _first(raw.get("container-title"))
+        or raw.get("publicationTitle")
+        or raw.get("websiteTitle")
+        or raw.get("booktitle")
+        or raw.get("journal")
+        or raw.get("site")
+        or csl.get("container-title")
+    )
+    work = {
+        "title": [item.title] if item.title else [],
+        "author": [_name_to_crossref_author(author) for author in item.authors],
+        "published-online": {"date-parts": [[item.year]]} if item.year else {},
+        "container-title": [container] if container else [],
+        "volume": raw.get("volume") or csl.get("volume"),
+        "issue": raw.get("issue") or csl.get("issue"),
+        "page": raw.get("page") or raw.get("pages") or csl.get("page"),
+        "DOI": item.doi or raw.get("DOI") or raw.get("doi") or "",
+        "URL": item.url or raw.get("URL") or raw.get("url") or csl.get("URL"),
+        "type": raw.get("type") or csl.get("type") or "article",
+        "archivePrefix": raw.get("archivePrefix"),
+        "eprint": raw.get("eprint"),
+    }
+    return {key: value for key, value in work.items() if value not in (None, "", [])}
 
 
 def _crossref_to_csl(work: dict[str, Any], citation_key: str) -> dict[str, Any]:

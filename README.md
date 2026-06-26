@@ -115,7 +115,7 @@ For large bibliographies, write the full JSON to disk and print only a compact s
 yada batch sources.json --output yada_results.json
 ```
 
-Batch output includes `resolution_quality_counts`, `needs_review`, `warnings_by_key`, and `warning_details_by_key`. `warnings` remains a human-readable string list for compatibility; `warning_details` adds stable `code`, `message`, and `suggested_actions` fields for automation. Treat `resolved_supplied`, `resolved_partial`, missing authors/year, and warnings as review items before using the bibliography unattended.
+Batch output includes `resolution_quality_counts`, `needs_review`, `warnings_by_key`, and `warning_details_by_key`. `warnings` remains a human-readable string list for compatibility; `warning_details` adds stable `code`, `message`, and `suggested_actions` fields for automation. When public metadata is missing conservative fields, Yada may fill authors, year, title, container, or URL from caller-supplied input and records `supplied_fields_used`, `supplied_fields_unused`, and `metadata_merge` with per-field sources. Treat `resolved_supplied`, `resolved_partial`, missing authors/year, supplied field fills, and warnings as review items before using the bibliography unattended.
 
 ## Bibliography workflow
 
@@ -223,9 +223,10 @@ Preferred flow:
 5. Treat `warnings` and `warning_details` as actionable, especially warnings that Zotero is not configured or that a URL points to a file/download rather than a canonical landing page.
 6. Treat `status: resolved` as usable citation data only after checking provider, title, year, and warnings.
 7. If a URL alone is unresolved, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already present in the draft or source page.
-8. If Yada resolves from caller-provided fields, `metadata_provider` is `Supplied metadata`; verify those fields came from the source or draft.
-9. Treat `status: unresolved` after evidence-combining as a stop condition for that item. Do not invent missing fields.
-10. Preserve `citation_key`, DOI, arXiv ID, or URL in drafts so future calls refer to the same source.
+8. Inspect `metadata_merge`, `supplied_fields_used`, and `supplied_fields_unused` on resolved results. If supplied fields filled missing public metadata, verify those fields came from the source or draft before final use. If supplied fields were not used because public metadata already had values, do not add them to BibTeX unless you are very sure the public metadata is incomplete or wrong.
+9. If Yada resolves entirely from caller-provided fields, `metadata_provider` is `Supplied metadata`; verify those fields came from the source or draft.
+10. Treat `status: unresolved` after evidence-combining as a stop condition for that item. Do not invent missing fields.
+11. Preserve `citation_key`, DOI, arXiv ID, or URL in drafts so future calls refer to the same source.
 
 Example response shape:
 
