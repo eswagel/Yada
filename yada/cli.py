@@ -50,7 +50,15 @@ def main(argv: list[str] | None = None) -> int:
                 "formatted_bibliography_entry": result.get("formatted_bibliography_entry"),
                 "message": result.get("message"),
             }
-            for field in ("warnings", "warning_details", "fallback_warnings", "fallback_warning_details"):
+            for field in (
+                "warnings",
+                "warning_details",
+                "fallback_warnings",
+                "fallback_warning_details",
+                "metadata_merge",
+                "supplied_fields_used",
+                "supplied_fields_unused",
+            ):
                 if result.get(field):
                     cited_result[field] = result[field]
             result = cited_result

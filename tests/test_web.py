@@ -288,6 +288,77 @@ class WebMetadataTest(unittest.TestCase):
 
         self.assertEqual(result["status"], "unresolved")
 
+    def test_public_metadata_fills_missing_fields_from_supplied_input_with_provenance(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_json_cached = lambda url: {
+            "message": {
+                "DOI": "10.0000/example",
+                "type": "journal-article",
+                "title": ["Sparse Public Record"],
+                "URL": "https://doi.org/10.0000/example",
+            }
+        }
+
+        result = resolver.resolve(
+            SourceInput(
+                doi="10.0000/example",
+                title="Sparse Public Record",
+                authors=("Ada Lovelace", "Grace Hopper"),
+                year="2024",
+                container="Journal of Careful Metadata",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["metadata_provider"], "Crossref")
+        self.assertEqual(result["authors"], ["Ada Lovelace", "Grace Hopper"])
+        self.assertEqual(result["year"], "2024")
+        self.assertIn("Journal of Careful Metadata", result["bibtex"])
+        self.assertEqual(result["supplied_fields_used"], ["authors", "year", "container"])
+        self.assertIn("title", result["supplied_fields_unused"])
+        self.assertIn("doi", result["supplied_fields_unused"])
+        self.assertEqual(result["metadata_merge"]["fields"]["authors"], "supplied_fill")
+        self.assertEqual(result["metadata_merge"]["fields"]["doi"], "unused_supplied")
+        self.assertEqual(result["warning_details"][0]["code"], "supplied_metadata_field_fill")
+
+    def test_complete_public_metadata_reports_unused_supplied_fields_without_warning(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_json_cached = lambda url: {
+            "message": {
+                "DOI": "10.0000/example",
+                "type": "journal-article",
+                "title": ["Public Title"],
+                "author": [{"given": "Public", "family": "Author"}],
+                "issued": {"date-parts": [[2023]]},
+                "container-title": ["Public Journal"],
+                "URL": "https://doi.org/10.0000/example",
+            }
+        }
+
+        result = resolver.resolve(
+            SourceInput(
+                doi="10.0000/example",
+                title="Supplied Title",
+                authors=("Supplied Author",),
+                year="2024",
+                container="Supplied Journal",
+                url="https://example.test/supplied",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["title"], "Public Title")
+        self.assertEqual(result["authors"], ["Public Author"])
+        self.assertEqual(result["year"], "2023")
+        self.assertEqual(result["supplied_fields_used"], [])
+        self.assertEqual(
+            set(result["supplied_fields_unused"]),
+            {"authors", "year", "title", "container", "url", "doi"},
+        )
+        self.assertEqual(result["metadata_merge"]["fields"]["authors"], "unused_supplied")
+        self.assertNotIn("warnings", result)
+        self.assertEqual(result["resolution_quality"], "resolved_public")
+
     def test_pdf_response_is_structured_unresolved(self):
         with patch.object(
             web.urllib.request,
