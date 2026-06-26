@@ -56,7 +56,7 @@ For agent use, install the bundled skill instead of relying on a global CLI:
 Copy-Item -Recurse -Force .\skills\yada "$env:USERPROFILE\.codex\skills\yada"
 ```
 
-Then ask Codex to cite with `$yada` or `@Yada`. The skill includes a self-contained citation script, so an agent can resolve DOI/URL citations without a global `yada` command or local Zotero server.
+Then ask Codex to cite with `$yada` or `@Yada`. The skill includes a self-contained citation script, so an agent can resolve DOI/URL citations without a global `yada` command.
 
 ## Automatic mode
 

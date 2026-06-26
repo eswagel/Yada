@@ -70,7 +70,7 @@ def resolve_source(*, doi: str | None, url: str | None, title: str | None, style
         "metadata_provider": "Crossref",
         "input": input_value,
         **item,
-        "message": "Resolved from public metadata. Verify against Zotero or publisher metadata for final manuscripts.",
+        "message": "Resolved from public metadata. Verify against publisher metadata for final manuscripts.",
     }
 
 
@@ -300,4 +300,3 @@ class CitationError(RuntimeError):
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

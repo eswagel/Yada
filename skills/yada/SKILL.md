@@ -51,7 +51,6 @@ For `resolve`, also use:
 - `csl_json`
 - `bibtex`
 
-## Zotero
+## Runtime
 
-This skill is web-metadata first. It does not require a local Zotero server or global `yada` install. If a project checkout with the full `yada` CLI is available and the user explicitly asks to use Zotero integration, prefer that project CLI; otherwise use the bundled script.
-
+This skill does not require a global `yada` install. Codex runs the bundled Python script as the skill resource; the user should not need to install or call the CLI manually.
