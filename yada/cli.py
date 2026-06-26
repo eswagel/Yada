@@ -17,7 +17,8 @@ from .web import WebMetadataResolver
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw_argv = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(raw_argv)
 
     if args.demo:
         resolver = DemoResolver()
@@ -120,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result["status"] == "ok" else 2
 
     if args.command == "doctor":
-        result = doctor(args.translation_server_url)
+        result = doctor(args.translation_server_url, url_source=translation_server_url_source(raw_argv))
         print_json(result)
         return 0 if result["status"] == "ok" else 2
 
@@ -202,6 +203,15 @@ def add_translation_server_arg(parser: argparse.ArgumentParser, *, suppress_defa
         default=default,
         help="Zotero translation-server base URL, for example http://127.0.0.1:1969. Omit to use direct metadata only.",
     )
+
+
+def translation_server_url_source(argv: list[str]) -> str:
+    for arg in argv:
+        if arg == "--translation-server-url" or arg.startswith("--translation-server-url="):
+            return "explicit"
+    if os.environ.get("YADA_TRANSLATION_SERVER_URL"):
+        return "env"
+    return "probe_default"
 
 
 def add_source_args(parser: argparse.ArgumentParser) -> None:
@@ -464,38 +474,77 @@ def check_draft(path: Path) -> dict:
     }
 
 
-def doctor(translation_server_url: str | None) -> dict:
+def doctor(translation_server_url: str | None, *, url_source: str | None = None) -> dict:
     server_url = translation_server_url or "http://127.0.0.1:1969"
     server_reachable = translation_server_reachable(server_url)
+    url_source = url_source or ("env" if translation_server_url else "probe_default")
+    env_server_url = os.environ.get("YADA_TRANSLATION_SERVER_URL")
+    configured = server_reachable and bool(env_server_url) and env_server_url == server_url
+    if not server_reachable:
+        recommendation = (
+            "Strongly recommend configuring Zotero translation-server before finalizing bibliography tasks "
+            "that include webpage, documentation, software, publisher landing-page, or other non-DOI URL citations."
+        )
+        agent_action = (
+            "If status is needs_setup and the task is a bibliography/reference-file task with non-DOI web pages, "
+            "stop before resolving the full bibliography. Tell the user direct Yada results will be less reliable "
+            "without Zotero and route to the Yada Zotero setup workflow before continuing. Ask before installing "
+            "or starting any Zotero backend."
+        )
+        setup = [
+            "Zotero translation-server improves web-page citation reliability and is strongly recommended for non-DOI web citations.",
+            "Recommended explicit setup with Docker: docker run -d -p 127.0.0.1:1969:1969 --rm --name yada-zotero-translation-server zotero/translation-server",
+            "Alternative explicit setup: git clone --recurse-submodules https://github.com/zotero/translation-server, run npm install, then npm start.",
+            "Then run Yada with --translation-server-url http://127.0.0.1:1969 or set YADA_TRANSLATION_SERVER_URL.",
+            "Run translation-server only while citing, keep it bound to localhost, and stop it afterward.",
+        ]
+    elif configured:
+        recommendation = (
+            f"Zotero translation-server is reachable and configured via YADA_TRANSLATION_SERVER_URL at {server_url}. "
+            "Yada is ready for bibliography tasks that include non-DOI web citations."
+        )
+        agent_action = (
+            "Continue the bibliography workflow. Future Yada commands in this environment will use "
+            "YADA_TRANSLATION_SERVER_URL."
+        )
+        setup = [
+            f"Configured default: YADA_TRANSLATION_SERVER_URL={server_url}.",
+            "Run translation-server only while citing, keep it bound to localhost, and stop it afterward.",
+        ]
+    else:
+        source_text = "an explicit URL" if url_source == "explicit" else "the localhost probe"
+        recommendation = (
+            f"Zotero translation-server is reachable at {server_url} through {source_text}, but it is not configured "
+            "as the default for future Yada commands. Pass --translation-server-url "
+            f"{server_url} or set YADA_TRANSLATION_SERVER_URL={server_url}."
+        )
+        agent_action = (
+            f"Continue only when future citation commands pass --translation-server-url {server_url} or run with "
+            f"YADA_TRANSLATION_SERVER_URL={server_url}. Do not route to setup just because this probe succeeded "
+            "without a default configuration."
+        )
+        setup = [
+            f"Use this server for a single command with --translation-server-url {server_url}.",
+            f"Configure future commands by setting YADA_TRANSLATION_SERVER_URL={server_url}.",
+            "Run translation-server only while citing, keep it bound to localhost, and stop it afterward.",
+        ]
     return {
         "status": "ok" if server_reachable else "needs_setup",
         "zotero_translation_server": {
             "configured_url": translation_server_url,
             "checked_url": f"{server_url.rstrip('/')}/web",
             "reachable": server_reachable,
+            "url_source": url_source,
+            "configured_default": configured,
         },
         "local_tools": {
             "docker": bool(shutil.which("docker")),
             "git": bool(shutil.which("git")),
             "npm": bool(shutil.which("npm")),
         },
-        "recommendation": (
-            "Strongly recommend configuring Zotero translation-server before finalizing bibliography tasks "
-            "that include webpage, documentation, software, publisher landing-page, or other non-DOI URL citations."
-        ),
-        "agent_action": (
-            "If status is needs_setup and the task is a bibliography/reference-file task with non-DOI web pages, "
-            "stop before resolving the full bibliography. Tell the user direct Yada results will be less reliable "
-            "without Zotero and route to the Yada Zotero setup workflow before continuing. Ask before installing "
-            "or starting any Zotero backend."
-        ),
-        "setup": [
-            "Zotero translation-server improves web-page citation reliability and is strongly recommended for non-DOI web citations.",
-            "Recommended explicit setup with Docker: docker run -d -p 127.0.0.1:1969:1969 --rm --name yada-zotero-translation-server zotero/translation-server",
-            "Alternative explicit setup: git clone --recurse-submodules https://github.com/zotero/translation-server, run npm install, then npm start.",
-            "Then run Yada with --translation-server-url http://127.0.0.1:1969 or set YADA_TRANSLATION_SERVER_URL.",
-            "Run translation-server only while citing, keep it bound to localhost, and stop it afterward.",
-        ],
+        "recommendation": recommendation,
+        "agent_action": agent_action,
+        "setup": setup,
     }
 
 
