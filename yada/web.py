@@ -104,13 +104,20 @@ class WebMetadataResolver:
                 if _is_biorxiv_doi(source.doi):
                     return self._biorxiv_or_medrxiv_work(source.doi)
                 return self._crossref_work(source.doi)
-            except WebMetadataError:
+            except WebMetadataError as exc:
                 if supplied := _item_from_supplied_source(source):
+                    self._warn_identifier_lookup_failed("DOI", source.doi, exc)
                     return supplied
                 raise
 
         if source.arxiv:
-            return self._arxiv_work(source.arxiv)
+            try:
+                return self._arxiv_work(source.arxiv)
+            except WebMetadataError as exc:
+                if supplied := _item_from_supplied_source(source):
+                    self._warn_identifier_lookup_failed("arXiv", source.arxiv, exc)
+                    return supplied
+                raise
 
         if source.url:
             self._warn_if_file_download_url(source.url)
@@ -123,6 +130,12 @@ class WebMetadataResolver:
 
             if openreview_id := _openreview_id_from_url(source.url):
                 return self._openreview_work(openreview_id, source.url)
+
+            if reason := _non_record_platform_page_reason(source.url):
+                self._warn_non_record_platform_page(source.url, reason)
+                if supplied := _item_from_supplied_source(source):
+                    return supplied
+                raise WebMetadataError(reason)
 
             bio_server = _server_from_doi_or_url(source.url)
             bio_doi = _biorxiv_doi_from_text(source.url)
@@ -359,6 +372,32 @@ class WebMetadataResolver:
             url=url,
         )
 
+    def _warn_identifier_lookup_failed(self, identifier_type: str, identifier: str, exc: Exception) -> None:
+        self._add_warning(
+            "identifier_lookup_failed",
+            (
+                f"{identifier_type} metadata lookup failed for {identifier}; "
+                "Yada fell back to caller-supplied metadata."
+            ),
+            [
+                f"Verify the {identifier_type} value and retry with a working identifier.",
+                "Check supplied title, authors, year, and venue against the source before final use.",
+                f"Original lookup error: {exc}",
+            ],
+        )
+
+    def _warn_non_record_platform_page(self, url: str, reason: str) -> None:
+        self._add_warning(
+            "non_record_platform_page",
+            reason,
+            [
+                "Retry with a concrete record URL, DOI, arXiv ID, or OpenReview forum URL.",
+                "Do not use metadata from platform landing pages as a citation record.",
+                "If no public record exists, provide exact title, authors, year, and venue and verify manually.",
+            ],
+            url=url,
+        )
+
     def _add_warning(
         self,
         code: str,
@@ -443,6 +482,17 @@ class WebMetadataResolver:
             return
         result.update(item.as_dict())
         result.update(provenance)
+        if provenance.get("mismatched_supplied_fields"):
+            fields = ", ".join(provenance["mismatched_supplied_fields"])
+            self._add_warning(
+                "metadata_conflict",
+                f"Public metadata conflicts with caller-supplied metadata for: {fields}.",
+                [
+                    "Verify that the supplied DOI, arXiv ID, URL, title, authors, year, and venue describe the same work.",
+                    "Keep public DOI or arXiv metadata authoritative only after confirming the record is the intended work.",
+                    "Correct mismatched caller-supplied fields or retry with the canonical identifier.",
+                ],
+            )
         if provenance.get("supplied_fields_used"):
             used = ", ".join(provenance["supplied_fields_used"])
             self._add_warning(
@@ -1508,8 +1558,38 @@ def _openreview_id_from_url(url: str) -> str | None:
     parsed = urllib.parse.urlsplit(url)
     if not parsed.netloc.lower().endswith("openreview.net"):
         return None
+    path = parsed.path.strip("/").lower()
+    if path not in {"forum", "pdf"}:
+        return None
     query = urllib.parse.parse_qs(parsed.query)
     return query.get("id", [None])[0]
+
+
+def _non_record_platform_page_reason(url: str) -> str | None:
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.netloc.lower()
+    path = parsed.path.strip("/")
+
+    if host.endswith("openreview.net") and not _openreview_id_from_url(url):
+        return "OpenReview URL does not identify a concrete forum, note, or record."
+
+    generic_hosts = {
+        "arxiv.org": "arXiv URL does not identify a concrete abstract or paper record.",
+        "www.arxiv.org": "arXiv URL does not identify a concrete abstract or paper record.",
+        "doi.org": "DOI resolver URL does not include a DOI.",
+        "dx.doi.org": "DOI resolver URL does not include a DOI.",
+        "github.com": "GitHub platform URL does not identify a concrete repository, release, or source record.",
+        "www.github.com": "GitHub platform URL does not identify a concrete repository, release, or source record.",
+        "zenodo.org": "Zenodo URL does not identify a concrete record.",
+        "www.zenodo.org": "Zenodo URL does not identify a concrete record.",
+        "osf.io": "OSF URL does not identify a concrete project or record.",
+        "www.osf.io": "OSF URL does not identify a concrete project or record.",
+        "figshare.com": "Figshare URL does not identify a concrete item.",
+        "www.figshare.com": "Figshare URL does not identify a concrete item.",
+    }
+    if host in generic_hosts and not path:
+        return generic_hosts[host]
+    return None
 
 
 def _first_meta(html_body: str, name: str, *, attr: str = "name") -> str | None:
