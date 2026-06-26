@@ -66,7 +66,7 @@ Useful flags:
 - `--key`: override the generated citation key.
 - `--no-cache`: skip metadata cache reads and writes.
 - `--cache-dir`: choose a specific metadata cache directory.
-- `--translation-server-url`: optionally use Zotero translation-server for venue URLs after direct resolvers fail.
+- `--translation-server-url`: Zotero translation-server URL, `auto` to start/use a local server, or `none` to disable. Defaults to `auto`.
 
 The default cache lives outside the working repository:
 
@@ -114,22 +114,28 @@ Yada has built-in URL resolvers for common ML sources:
 
 These run before generic DOI extraction or translation-server fallback.
 
-## Optional Zotero Translators
+## Zotero Translators
 
-Yada can use Zotero's translator ecosystem without copying translator files into this repo. Run `zotero/translation-server` separately, then point Yada at it:
+Yada uses Zotero's translator ecosystem for URL/page-style sources by default. It first checks for a running translation-server at `http://127.0.0.1:1969`. If none is reachable, it tries to start one automatically:
+
+1. start an existing Docker container named `yada-zotero-translation-server`;
+2. run `zotero/translation-server` with Docker;
+3. clone `zotero/translation-server` into Yada's cache, run `npm install`, and start it with `npm start`.
+
+This requires either Docker or Git plus npm for the first bootstrap. After startup, Yada calls translation-server's `/web` endpoint before generic Crossref title search for URL sources.
 
 ```powershell
-docker run -d -p 1969:1969 --rm --name translation-server zotero/translation-server
-yada cite --url "https://openreview.net/forum?id=..." --translation-server-url "http://127.0.0.1:1969"
+yada cite --url "https://avalanche.continualai.org/"
+yada cite --url "https://avalanche.continualai.org/" --translation-server-url none
 ```
 
-You can also set:
+You can pin an existing server explicitly:
 
 ```powershell
 $env:YADA_TRANSLATION_SERVER_URL = "http://127.0.0.1:1969"
 ```
 
-Translation-server is only used as a URL fallback after direct DOI, arXiv, bioRxiv/medRxiv, publisher-token, and embedded-DOI resolution fail. If it returns multiple candidates, Yada returns `ambiguous` rather than guessing.
+If Zotero cannot be started, Yada adds a `warnings` entry and continues with direct metadata, web-page metadata, or supplied metadata. If translation-server returns multiple candidates, Yada returns `ambiguous` rather than guessing.
 
 ## Demo mode
 

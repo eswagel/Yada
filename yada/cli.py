@@ -81,8 +81,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cache-dir", help="Override the metadata cache directory.")
     parser.add_argument(
         "--translation-server-url",
-        default=os.environ.get("YADA_TRANSLATION_SERVER_URL"),
-        help="Optional Zotero translation-server base URL, for example http://127.0.0.1:1969.",
+        default=os.environ.get("YADA_TRANSLATION_SERVER_URL", "auto"),
+        help="Zotero translation-server URL, 'auto' to start/use a local server, or 'none' to disable. Default: auto.",
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -132,7 +132,7 @@ def source_from_args(args: argparse.Namespace) -> SourceInput:
 
 
 def load_batch_entries(path: Path) -> list[dict]:
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8-sig")
     if not text.strip():
         raise ValueError(f"{path} is empty.")
 

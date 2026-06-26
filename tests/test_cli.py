@@ -98,6 +98,23 @@ class CliTest(unittest.TestCase):
         self.assertEqual(payload["count"], 2)
         self.assertEqual(payload["status_counts"], {"resolved": 1, "unresolved": 1})
 
+    def test_batch_json_accepts_utf8_bom(self):
+        batch = Path(__file__).with_name("_batch_bom_fixture.json")
+        batch.write_text(
+            "\ufeff" + json.dumps({"items": [{"doi": "10.1103/physrevlett.24.156"}]}),
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(["--demo", "batch", str(batch)])
+        finally:
+            os.remove(batch)
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["status_counts"], {"resolved": 1})
+
 
 if __name__ == "__main__":
     unittest.main()
