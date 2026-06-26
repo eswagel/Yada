@@ -9,8 +9,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .models import (
     ResolvedItem,
@@ -1772,30 +1773,102 @@ def _openreview_id_from_url(url: str) -> str | None:
     return query.get("id", [None])[0]
 
 
+@dataclass(frozen=True)
+class _PlatformRecognizer:
+    name: str
+    reason: str
+    hosts: tuple[str, ...] = ()
+    host_suffixes: tuple[str, ...] = ()
+    generic_paths: tuple[str, ...] = ("",)
+    is_record_url: Callable[[urllib.parse.SplitResult], bool] | None = None
+
+    def non_record_reason(self, parsed: urllib.parse.SplitResult) -> str | None:
+        host = parsed.netloc.lower()
+        path = parsed.path.strip("/").lower()
+        if not self._matches_host(host):
+            return None
+        if self.is_record_url and self.is_record_url(parsed):
+            return None
+        if path in self.generic_paths:
+            return self.reason
+        return None
+
+    def _matches_host(self, host: str) -> bool:
+        return host in self.hosts or any(host.endswith(suffix) for suffix in self.host_suffixes)
+
+
+def _openreview_record_url(parsed: urllib.parse.SplitResult) -> bool:
+    path = parsed.path.strip("/").lower()
+    if path not in {"forum", "pdf"}:
+        return False
+    query = urllib.parse.parse_qs(parsed.query)
+    return bool(query.get("id", [None])[0])
+
+
+def _github_record_url(parsed: urllib.parse.SplitResult) -> bool:
+    parts = [part for part in parsed.path.strip("/").split("/") if part]
+    return len(parts) >= 2
+
+
+def _semantic_scholar_record_url(parsed: urllib.parse.SplitResult) -> bool:
+    parts = [part.lower() for part in parsed.path.strip("/").split("/") if part]
+    return len(parts) >= 2 and parts[0] in {"paper", "reader"}
+
+
+_PLATFORM_RECOGNIZERS = (
+    _PlatformRecognizer(
+        name="OpenReview",
+        host_suffixes=("openreview.net",),
+        generic_paths=("", "forum", "pdf", "group"),
+        is_record_url=_openreview_record_url,
+        reason="OpenReview URL does not identify a concrete forum, note, or record.",
+    ),
+    _PlatformRecognizer(
+        name="arXiv",
+        hosts=("arxiv.org", "www.arxiv.org"),
+        reason="arXiv URL does not identify a concrete abstract or paper record.",
+    ),
+    _PlatformRecognizer(
+        name="DOI",
+        hosts=("doi.org", "dx.doi.org"),
+        reason="DOI resolver URL does not include a DOI.",
+    ),
+    _PlatformRecognizer(
+        name="GitHub",
+        hosts=("github.com", "www.github.com"),
+        is_record_url=_github_record_url,
+        reason="GitHub platform URL does not identify a concrete repository, release, or source record.",
+    ),
+    _PlatformRecognizer(
+        name="Semantic Scholar",
+        hosts=("semanticscholar.org", "www.semanticscholar.org"),
+        generic_paths=("", "search"),
+        is_record_url=_semantic_scholar_record_url,
+        reason="Semantic Scholar URL does not identify a concrete paper record.",
+    ),
+    _PlatformRecognizer(
+        name="Zenodo",
+        hosts=("zenodo.org", "www.zenodo.org"),
+        reason="Zenodo URL does not identify a concrete record.",
+    ),
+    _PlatformRecognizer(
+        name="OSF",
+        hosts=("osf.io", "www.osf.io"),
+        reason="OSF URL does not identify a concrete project or record.",
+    ),
+    _PlatformRecognizer(
+        name="Figshare",
+        hosts=("figshare.com", "www.figshare.com"),
+        reason="Figshare URL does not identify a concrete item.",
+    ),
+)
+
+
 def _non_record_platform_page_reason(url: str) -> str | None:
     parsed = urllib.parse.urlsplit(url)
-    host = parsed.netloc.lower()
-    path = parsed.path.strip("/")
-
-    if host.endswith("openreview.net") and not _openreview_id_from_url(url):
-        return "OpenReview URL does not identify a concrete forum, note, or record."
-
-    generic_hosts = {
-        "arxiv.org": "arXiv URL does not identify a concrete abstract or paper record.",
-        "www.arxiv.org": "arXiv URL does not identify a concrete abstract or paper record.",
-        "doi.org": "DOI resolver URL does not include a DOI.",
-        "dx.doi.org": "DOI resolver URL does not include a DOI.",
-        "github.com": "GitHub platform URL does not identify a concrete repository, release, or source record.",
-        "www.github.com": "GitHub platform URL does not identify a concrete repository, release, or source record.",
-        "zenodo.org": "Zenodo URL does not identify a concrete record.",
-        "www.zenodo.org": "Zenodo URL does not identify a concrete record.",
-        "osf.io": "OSF URL does not identify a concrete project or record.",
-        "www.osf.io": "OSF URL does not identify a concrete project or record.",
-        "figshare.com": "Figshare URL does not identify a concrete item.",
-        "www.figshare.com": "Figshare URL does not identify a concrete item.",
-    }
-    if host in generic_hosts and not path:
-        return generic_hosts[host]
+    for recognizer in _PLATFORM_RECOGNIZERS:
+        if reason := recognizer.non_record_reason(parsed):
+            return reason
     return None
 
 
