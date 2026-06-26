@@ -13,6 +13,12 @@ from typing import Callable
 
 from .demo import DemoResolver
 from .models import SourceInput
+from .warnings import (
+    sorted_warning_details,
+    warning_detail_with_priority,
+    warning_priority,
+    warning_severity_and_priority,
+)
 from .web import WebMetadataResolver
 
 
@@ -547,40 +553,6 @@ def normalize_warning_details(result: dict) -> None:
     for field in ("warning_details", "fallback_warning_details"):
         if result.get(field):
             result[field] = sorted_warning_details(result[field])
-
-
-def sorted_warning_details(details: list) -> list:
-    enriched = [warning_detail_with_priority(detail) for detail in details]
-    return sorted(enriched, key=lambda detail: -warning_priority(detail))
-
-
-def warning_detail_with_priority(detail: object) -> object:
-    if not isinstance(detail, dict):
-        return detail
-    enriched = dict(detail)
-    severity, priority = warning_severity_and_priority(str(enriched.get("code") or "warning"))
-    enriched.setdefault("severity", severity)
-    enriched.setdefault("priority", priority)
-    return enriched
-
-
-def warning_severity_and_priority(code: str) -> tuple[str, int]:
-    if code in {"metadata_conflict", "identifier_lookup_failed", "non_record_platform_page"}:
-        return "high", 100
-    if code in {"supplied_metadata_field_fill", "unsupported_source_type"}:
-        return "low", 10
-    return "medium", 50
-
-
-def warning_priority(detail: object) -> int:
-    if not isinstance(detail, dict):
-        return 0
-    priority = detail.get("priority")
-    if isinstance(priority, int):
-        return priority
-    if isinstance(priority, str) and priority.isdigit():
-        return int(priority)
-    return warning_severity_and_priority(str(detail.get("code") or "warning"))[1]
 
 
 def priority_review_for(result: dict) -> str | None:
