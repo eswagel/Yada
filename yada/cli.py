@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write((result.get("bibtex") or "") + "\n")
             return 0
         if args.command == "cite" and result["status"] == "resolved":
-            result = {
+            cited_result = {
                 "status": "resolved",
                 "mode": result["mode"],
                 "style": result["style"],
@@ -50,6 +50,10 @@ def main(argv: list[str] | None = None) -> int:
                 "formatted_bibliography_entry": result.get("formatted_bibliography_entry"),
                 "message": result.get("message"),
             }
+            for field in ("warnings", "warning_details", "fallback_warnings", "fallback_warning_details"):
+                if result.get(field):
+                    cited_result[field] = result[field]
+            result = cited_result
         print_json(result)
         return 0 if result["status"] == "resolved" else 2
 
@@ -277,7 +281,9 @@ def resolve_batch(entries: list[dict], *, resolver, style: str, source_path: Pat
 def add_batch_review_summary(payload: dict) -> None:
     needs_review = []
     warnings_by_key = {}
+    warning_details_by_key = {}
     fallback_warnings_by_key = {}
+    fallback_warning_details_by_key = {}
     quality_counts: dict[str, int] = {}
     for result in payload["results"]:
         quality = resolution_quality(result)
@@ -298,12 +304,18 @@ def add_batch_review_summary(payload: dict) -> None:
             )
         if result.get("warnings"):
             warnings_by_key[result_identifier(result)] = result["warnings"]
+        if result.get("warning_details"):
+            warning_details_by_key[result_identifier(result)] = result["warning_details"]
         if result.get("fallback_warnings"):
             fallback_warnings_by_key[result_identifier(result)] = result["fallback_warnings"]
+        if result.get("fallback_warning_details"):
+            fallback_warning_details_by_key[result_identifier(result)] = result["fallback_warning_details"]
     payload["resolution_quality_counts"] = quality_counts
     payload["needs_review"] = needs_review
     payload["warnings_by_key"] = warnings_by_key
+    payload["warning_details_by_key"] = warning_details_by_key
     payload["fallback_warnings_by_key"] = fallback_warnings_by_key
+    payload["fallback_warning_details_by_key"] = fallback_warning_details_by_key
 
 
 def resolution_quality(result: dict) -> str | None:
@@ -353,7 +365,9 @@ def compact_batch_summary(result: dict, output: str) -> dict:
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "needs_review": result.get("needs_review", []),
         "warnings_by_key": result.get("warnings_by_key", {}),
+        "warning_details_by_key": result.get("warning_details_by_key", {}),
         "fallback_warnings_by_key": result.get("fallback_warnings_by_key", {}),
+        "fallback_warning_details_by_key": result.get("fallback_warning_details_by_key", {}),
     }
 
 

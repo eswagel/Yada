@@ -27,8 +27,8 @@ On macOS/Linux, the same script works with `python3`.
 5. Run `scripts/yada_cite.py cite` for user-facing citation text, `resolve` when the caller needs structured metadata, CSL JSON, or BibTeX, `batch` for multiple source records, or `bibliography` for cleaned Markdown and BibTeX artifacts from a structured source list.
 6. Return the tool output as the source of truth. Do not invent missing citation fields.
 7. For large batch output, use `--output path` so full JSON is saved to disk instead of truncated in terminal logs.
-8. For batch output, inspect `status_counts`, `resolution_quality_counts`, `needs_review`, `warnings_by_key`, and each item in `results`; an unresolved item does not make the whole batch fail.
-9. Treat `warnings` and `needs_review` as actionable. If a result warns that Zotero is not configured, report that limitation and scrutinize webpage metadata before using it.
+8. For batch output, inspect `status_counts`, `resolution_quality_counts`, `needs_review`, `warnings_by_key`, `warning_details_by_key`, and each item in `results`; an unresolved item does not make the whole batch fail.
+9. Treat `warnings`, `warning_details`, and `needs_review` as actionable. If a result warns that Zotero is not configured, report that limitation and scrutinize webpage metadata before using it. If a result warns that a URL points to a file/download instead of a canonical landing page, retry with a DOI, arXiv ID, repository record, publisher landing page, or exact title/authors/year when available.
 10. If a URL alone returns `unresolved`, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already available.
 11. If Yada resolves from caller-provided fields, `metadata_provider` is `Supplied metadata` and `resolution_quality` is `resolved_supplied`; verify those fields before treating the citation as final.
 12. If the result is still `unresolved`, say that Yada could not resolve the source and ask for a DOI, title, or alternate URL.
@@ -64,6 +64,7 @@ The script returns JSON. For `cite`, the main fields are:
 - `formatted_bibliography_entry`
 - `metadata_provider`
 - `message`
+- `warnings` and `warning_details` when review action is needed
 
 For `resolve`, also use:
 
@@ -71,6 +72,7 @@ For `resolve`, also use:
 - `url`
 - `citation_key`
 - `resolution_quality`
+- `warning_details`
 - `csl_json`
 - `bibtex`
 

@@ -169,6 +169,8 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(result["status"], "resolved")
         self.assertIn("warnings", result)
         self.assertIn("Zotero translation-server is not configured", result["warnings"][0])
+        self.assertEqual(result["warning_details"][0]["code"], "zotero_translation_server_not_configured")
+        self.assertIn("suggested_actions", result["warning_details"][0])
 
     def test_translation_failure_is_fallback_warning_when_crossref_resolves(self):
         class FailingTranslationClient:
@@ -199,6 +201,7 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(result["metadata_provider"], "Crossref")
         self.assertNotIn("warnings", result)
         self.assertEqual(result["fallback_warnings"], ["Translation server returned no translated items."])
+        self.assertEqual(result["fallback_warning_details"][0]["code"], "translation_server_failed")
         self.assertEqual(result["resolution_quality"], "resolved_public")
 
     def test_translation_failure_remains_warning_for_webpage_metadata(self):
@@ -285,6 +288,8 @@ class WebMetadataTest(unittest.TestCase):
             result["input"],
             {"url": "https://memory.psych.upenn.edu/files/pubs/KahaAdle02.pdf"},
         )
+        self.assertEqual(result["warning_details"][0]["code"], "file_download_url_not_canonical")
+        self.assertIn("DOI", " ".join(result["warning_details"][0]["suggested_actions"]))
 
     def test_openreview_year_falls_back_to_venue_text(self):
         item = _item_from_openreview(
@@ -332,6 +337,7 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(result["status"], "resolved")
         self.assertEqual(result["metadata_provider"], "Supplied metadata")
         self.assertEqual(result["formatted_citation"], "(Kahana & Adler, 2002)")
+        self.assertEqual(result["warning_details"][0]["code"], "file_download_url_not_canonical")
 
     def test_supplied_year_rejects_same_title_wrong_year_candidate(self):
         resolver = WebMetadataResolver(use_cache=False)

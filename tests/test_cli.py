@@ -168,6 +168,13 @@ class CliTest(unittest.TestCase):
                     "authors": ["Ada Lovelace"],
                     "year": "2024",
                     "fallback_warnings": ["Translation server returned no translated items."],
+                    "fallback_warning_details": [
+                        {
+                            "code": "translation_server_failed",
+                            "message": "Translation server returned no translated items.",
+                            "suggested_actions": ["Retry with a DOI."],
+                        }
+                    ],
                 },
                 {
                     "index": 1,
@@ -177,6 +184,13 @@ class CliTest(unittest.TestCase):
                     "authors": ["Grace Hopper"],
                     "year": "2023",
                     "warnings": ["Translation server returned no translated items."],
+                    "warning_details": [
+                        {
+                            "code": "translation_server_failed",
+                            "message": "Translation server returned no translated items.",
+                            "suggested_actions": ["Retry with a DOI."],
+                        }
+                    ],
                 },
             ]
         }
@@ -196,10 +210,12 @@ class CliTest(unittest.TestCase):
             payload["warnings_by_key"],
             {"warning": ["Translation server returned no translated items."]},
         )
+        self.assertEqual(payload["warning_details_by_key"]["warning"][0]["code"], "translation_server_failed")
         self.assertEqual(
             payload["fallback_warnings_by_key"],
             {"clean": ["Translation server returned no translated items."]},
         )
+        self.assertEqual(payload["fallback_warning_details_by_key"]["clean"][0]["code"], "translation_server_failed")
         self.assertEqual(
             payload["needs_review"],
             [
@@ -213,6 +229,8 @@ class CliTest(unittest.TestCase):
             ],
         )
         self.assertEqual(compact["fallback_warnings_by_key"], payload["fallback_warnings_by_key"])
+        self.assertEqual(compact["warning_details_by_key"], payload["warning_details_by_key"])
+        self.assertEqual(compact["fallback_warning_details_by_key"], payload["fallback_warning_details_by_key"])
 
     def test_bibliography_writes_markdown_and_bibtex_from_json_sources(self):
         source = Path(__file__).with_name("_bibliography_sources.json")
@@ -392,10 +410,16 @@ class CliTest(unittest.TestCase):
             self.assertLess(cleaned.index("## Needs Review"), cleaned.index("### Supplied Source"))
             self.assertIn("**supplied:** resolved from supplied metadata", cleaned)
             self.assertIn("**partial:** missing author, missing year, warnings", cleaned)
-            self.assertIn("Warning: Zotero translation-server is not configured.", cleaned)
+            self.assertIn("Warning `zotero_translation_server_not_configured`", cleaned)
+            self.assertIn("Suggested actions:", cleaned)
+            self.assertIn("Run Yada doctor.", cleaned)
             self.assertIn("**unresolved:** unresolved", cleaned)
             self.assertEqual(result["resolution_quality_counts"]["resolved_supplied"], 1)
             self.assertEqual(result["resolution_quality_counts"]["resolved_partial"], 1)
+            self.assertEqual(
+                result["warning_details_by_key"]["partial"][0]["code"],
+                "zotero_translation_server_not_configured",
+            )
         finally:
             for path in (source, markdown, bibtex, report):
                 if path.exists():
@@ -492,6 +516,13 @@ class ReviewResolver:
                 "authors": [],
                 "year": None,
                 "warnings": ["Zotero translation-server is not configured."],
+                "warning_details": [
+                    {
+                        "code": "zotero_translation_server_not_configured",
+                        "message": "Zotero translation-server is not configured.",
+                        "suggested_actions": ["Run Yada doctor."],
+                    }
+                ],
                 "bibtex": "@misc{partial,\n  title={Partial Source}\n}",
                 "formatted_bibliography_entry": "Partial Source.",
             }

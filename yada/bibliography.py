@@ -28,7 +28,12 @@ def build_bibliography(
     preserve_bibliography_fields(batch["results"], entries)
     resolved = [item for item in batch["results"] if item.get("status") == "resolved"]
     unresolved = [item for item in batch["results"] if item.get("status") != "resolved"]
-    markdown = bibliography_markdown(batch["results"], batch.get("needs_review", []), batch.get("warnings_by_key", {}))
+    markdown = bibliography_markdown(
+        batch["results"],
+        batch.get("needs_review", []),
+        batch.get("warnings_by_key", {}),
+        batch.get("warning_details_by_key", {}),
+    )
     bibtex = bibliography_bibtex(resolved)
 
     if markdown_output:
@@ -48,6 +53,7 @@ def build_bibliography(
         "resolution_quality_counts": batch.get("resolution_quality_counts", {}),
         "needs_review": batch.get("needs_review", []),
         "warnings_by_key": batch.get("warnings_by_key", {}),
+        "warning_details_by_key": batch.get("warning_details_by_key", {}),
         "markdown_output": str(markdown_output) if markdown_output else None,
         "bibtex_output": str(bibtex_output) if bibtex_output else None,
         "report_output": str(report_output) if report_output else None,
@@ -82,6 +88,7 @@ def compact_bibliography_summary(result: dict, report_output: Path) -> dict:
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "needs_review": result.get("needs_review", []),
         "warnings_by_key": result.get("warnings_by_key", {}),
+        "warning_details_by_key": result.get("warning_details_by_key", {}),
     }
 
 
@@ -130,9 +137,10 @@ def bibliography_markdown(
     results: list[dict],
     needs_review: list[dict] | None = None,
     warnings_by_key: dict | None = None,
+    warning_details_by_key: dict | None = None,
 ) -> str:
     lines = ["# Bibliography", ""]
-    lines.extend(needs_review_markdown(needs_review or [], warnings_by_key or {}))
+    lines.extend(needs_review_markdown(needs_review or [], warnings_by_key or {}, warning_details_by_key or {}))
     current_section: str | None = None
     for result in results:
         section = section_from_result(result)
@@ -147,7 +155,7 @@ def bibliography_markdown(
     return "\n".join(lines).rstrip() + "\n"
 
 
-def needs_review_markdown(needs_review: list[dict], warnings_by_key: dict) -> list[str]:
+def needs_review_markdown(needs_review: list[dict], warnings_by_key: dict, warning_details_by_key: dict) -> list[str]:
     lines = ["## Needs Review", ""]
     if not needs_review:
         return lines + ["No review items detected.", ""]
@@ -167,7 +175,22 @@ def needs_review_markdown(needs_review: list[dict], warnings_by_key: dict) -> li
         if details:
             line += f" ({'; '.join(details)})"
         lines.append(line)
+        rendered_warning_messages = set()
+        for warning_detail in warning_details_by_key.get(key, []):
+            if not isinstance(warning_detail, dict):
+                continue
+            message = str(warning_detail.get("message") or "").strip()
+            code = str(warning_detail.get("code") or "warning").strip()
+            rendered_warning_messages.add(message)
+            lines.append(f"  - Warning `{code}`: {message or code}")
+            actions = warning_detail.get("suggested_actions") or []
+            if actions:
+                lines.append("    Suggested actions:")
+                for action in actions:
+                    lines.append(f"    - {action}")
         for warning in warnings_by_key.get(key, []):
+            if warning in rendered_warning_messages:
+                continue
             lines.append(f"  - Warning: {warning}")
     lines.append("")
     return lines

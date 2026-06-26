@@ -33,8 +33,11 @@ class WebMetadataResolver:
         self.cache_dir = Path(cache_dir) if cache_dir else _default_cache_dir()
         self.use_cache = use_cache
         self.warnings: list[str] = []
+        self.warning_details: list[dict[str, Any]] = []
         self.fallback_warnings: list[str] = []
+        self.fallback_warning_details: list[dict[str, Any]] = []
         self._pending_fallback_warnings: list[str] = []
+        self._pending_fallback_warning_details: list[dict[str, Any]] = []
         self.translation_server = (
             None
             if translation_server_url in {None, "", "none"}
@@ -44,8 +47,11 @@ class WebMetadataResolver:
     def resolve(self, source: SourceInput, *, style: str = "apa", create_minimal: bool = False) -> dict:
         del create_minimal
         self.warnings = []
+        self.warning_details = []
         self.fallback_warnings = []
+        self.fallback_warning_details = []
         self._pending_fallback_warnings = []
+        self._pending_fallback_warning_details = []
         try:
             item = self._resolve_item(source)
         except TranslationAmbiguous as exc:
@@ -56,17 +62,16 @@ class WebMetadataResolver:
                 message="Zotero translation-server returned multiple possible items. Choose one rather than guessing.",
             )
         except _METADATA_FAILURES as exc:
-            return unresolved_response(source, mode=self.mode, message=str(exc))
+            result = unresolved_response(source, mode=self.mode, message=str(exc))
+            self._attach_warnings(result)
+            return result
 
         result = resolved_response(source, item, mode=self.mode, style=style)
         result["resolved_by"] = "web-metadata"
         result["metadata_provider"] = item.raw.get("metadata_provider", "Crossref")
         result["zotero_item_id"] = None
         self._classify_pending_fallback_warnings(result["metadata_provider"])
-        if self.warnings:
-            result["warnings"] = list(dict.fromkeys(self.warnings))
-        if self.fallback_warnings:
-            result["fallback_warnings"] = list(dict.fromkeys(self.fallback_warnings))
+        self._attach_warnings(result)
         if result["metadata_provider"] == "Supplied metadata":
             result["message"] = "Resolved from caller-supplied metadata after public lookup failed. Verify supplied fields."
         else:
@@ -100,6 +105,7 @@ class WebMetadataResolver:
             return self._arxiv_work(source.arxiv)
 
         if source.url:
+            self._warn_if_file_download_url(source.url)
             arxiv_id = source.arxiv or _arxiv_id_from_text(source.url)
             if arxiv_id:
                 return self._arxiv_work(arxiv_id)
@@ -134,7 +140,15 @@ class WebMetadataResolver:
                 try:
                     return self._translation_server_work(source.url)
                 except WebMetadataError as exc:
-                    self._pending_fallback_warnings.append(str(exc))
+                    self._add_pending_fallback_warning(
+                        "translation_server_failed",
+                        str(exc),
+                        [
+                            "Retry with a reachable Zotero translation-server.",
+                            "Provide a DOI, arXiv ID, publisher landing page, exact title, authors, and year.",
+                        ],
+                        url=source.url,
+                    )
             else:
                 self._warn_zotero_not_configured()
 
@@ -302,7 +316,15 @@ class WebMetadataResolver:
             "Zotero translation-server is not configured. Web-page citation results may be less reliable. "
             "Run `python scripts/yada_cite.py doctor` for setup guidance, or pass --translation-server-url."
         )
-        self.warnings.append(notice)
+        self._add_warning(
+            "zotero_translation_server_not_configured",
+            notice,
+            [
+                "Run `python scripts/yada_cite.py doctor` for setup guidance.",
+                "Pass --translation-server-url when a Zotero translation-server is available.",
+                "For bibliography tasks, verify webpage metadata before using it.",
+            ],
+        )
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             marker = self.cache_dir / "zotero_notice_seen"
@@ -311,14 +333,72 @@ class WebMetadataResolver:
         except OSError:
             pass
 
+    def _warn_if_file_download_url(self, url: str) -> None:
+        if not _looks_like_file_download_url(url):
+            return
+        self._add_warning(
+            "file_download_url_not_canonical",
+            (
+                "URL appears to point to a file, download endpoint, or binary document rather than a canonical "
+                "scholarly landing page; citation metadata may be limited."
+            ),
+            [
+                "Find and retry with a DOI or arXiv ID.",
+                "Retry with a repository record or publisher landing page.",
+                "If no canonical identifier exists, provide the exact title, authors, year, and venue.",
+            ],
+            url=url,
+        )
+
+    def _add_warning(
+        self,
+        code: str,
+        message: str,
+        suggested_actions: list[str],
+        *,
+        url: str | None = None,
+    ) -> None:
+        detail = _warning_detail(code, message, suggested_actions, url=url)
+        if not _has_warning_detail(self.warning_details, detail):
+            self.warning_details.append(detail)
+        if message not in self.warnings:
+            self.warnings.append(message)
+
+    def _add_pending_fallback_warning(
+        self,
+        code: str,
+        message: str,
+        suggested_actions: list[str],
+        *,
+        url: str | None = None,
+    ) -> None:
+        detail = _warning_detail(code, message, suggested_actions, url=url)
+        if not _has_warning_detail(self._pending_fallback_warning_details, detail):
+            self._pending_fallback_warning_details.append(detail)
+        if message not in self._pending_fallback_warnings:
+            self._pending_fallback_warnings.append(message)
+
+    def _attach_warnings(self, result: dict[str, Any]) -> None:
+        if self.warnings:
+            result["warnings"] = list(dict.fromkeys(self.warnings))
+        if self.warning_details:
+            result["warning_details"] = _dedupe_warning_details(self.warning_details)
+        if self.fallback_warnings:
+            result["fallback_warnings"] = list(dict.fromkeys(self.fallback_warnings))
+        if self.fallback_warning_details:
+            result["fallback_warning_details"] = _dedupe_warning_details(self.fallback_warning_details)
+
     def _classify_pending_fallback_warnings(self, metadata_provider: str) -> None:
         if not self._pending_fallback_warnings:
             return
         if metadata_provider in _FALLBACK_WARNING_PROVIDERS:
             self.fallback_warnings.extend(self._pending_fallback_warnings)
+            self.fallback_warning_details.extend(self._pending_fallback_warning_details)
         else:
             self.warnings.extend(self._pending_fallback_warnings)
+            self.warning_details.extend(self._pending_fallback_warning_details)
         self._pending_fallback_warnings = []
+        self._pending_fallback_warning_details = []
 
 
 class WebMetadataError(RuntimeError):
@@ -344,6 +424,31 @@ _FALLBACK_WARNING_PROVIDERS = {
     "Crossref",
     "Supplied metadata",
 }
+
+
+_FILE_DOWNLOAD_EXTENSIONS = {
+    ".bib",
+    ".csv",
+    ".doc",
+    ".docx",
+    ".epub",
+    ".gz",
+    ".pdf",
+    ".ppt",
+    ".pptx",
+    ".rar",
+    ".rtf",
+    ".tar",
+    ".tex",
+    ".txt",
+    ".xls",
+    ".xlsx",
+    ".xml",
+    ".zip",
+}
+
+
+_FILE_DOWNLOAD_SEGMENTS = {"download", "downloads", "file", "files", "attachment", "attachments"}
 
 
 class TranslationAmbiguous(WebMetadataError):
@@ -402,6 +507,60 @@ def _resolution_quality(result: dict[str, Any]) -> str:
     if result.get("warnings") or not result.get("authors") or not result.get("year"):
         return "resolved_partial"
     return "resolved_public"
+
+
+def _warning_detail(
+    code: str,
+    message: str,
+    suggested_actions: list[str],
+    *,
+    url: str | None = None,
+) -> dict[str, Any]:
+    detail: dict[str, Any] = {
+        "code": code,
+        "message": message,
+        "suggested_actions": suggested_actions,
+    }
+    if url:
+        detail["url"] = url
+    return detail
+
+
+def _has_warning_detail(details: list[dict[str, Any]], detail: dict[str, Any]) -> bool:
+    return _warning_detail_key(detail) in {_warning_detail_key(existing) for existing in details}
+
+
+def _dedupe_warning_details(details: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped = []
+    seen = set()
+    for detail in details:
+        key = _warning_detail_key(detail)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(detail)
+    return deduped
+
+
+def _warning_detail_key(detail: dict[str, Any]) -> tuple[object, object, object]:
+    return (detail.get("code"), detail.get("message"), detail.get("url"))
+
+
+def _looks_like_file_download_url(url: str) -> bool:
+    parsed = urllib.parse.urlsplit(url)
+    path = urllib.parse.unquote(parsed.path).lower()
+    suffix = Path(path).suffix
+    if suffix in _FILE_DOWNLOAD_EXTENSIONS:
+        return True
+    segments = {segment for segment in path.split("/") if segment}
+    if segments & _FILE_DOWNLOAD_SEGMENTS:
+        return True
+    query = urllib.parse.parse_qs(parsed.query.lower())
+    if any(key in {"download", "attachment"} for key in query):
+        return True
+    if any(value in {"download", "attachment"} for values in query.values() for value in values):
+        return True
+    return False
 
 
 def _request_text(url: str) -> str:

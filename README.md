@@ -115,7 +115,7 @@ For large bibliographies, write the full JSON to disk and print only a compact s
 yada batch sources.json --output yada_results.json
 ```
 
-Batch output includes `resolution_quality_counts`, `needs_review`, and `warnings_by_key`. Treat `resolved_supplied`, `resolved_partial`, missing authors/year, and warnings as review items before using the bibliography unattended.
+Batch output includes `resolution_quality_counts`, `needs_review`, `warnings_by_key`, and `warning_details_by_key`. `warnings` remains a human-readable string list for compatibility; `warning_details` adds stable `code`, `message`, and `suggested_actions` fields for automation. Treat `resolved_supplied`, `resolved_partial`, missing authors/year, and warnings as review items before using the bibliography unattended.
 
 ## Bibliography workflow
 
@@ -176,7 +176,7 @@ Then configure Yada:
 $env:YADA_TRANSLATION_SERVER_URL = "http://127.0.0.1:1969"
 ```
 
-If Zotero is not configured, Yada adds a `warnings` entry for URL sources and continues with direct metadata, web-page metadata, or supplied metadata. For bibliography/reference-file tasks with non-DOI web sources, agents should stop after `yada doctor` reports `needs_setup` and route to `$yada-zotero-setup`, unless the user explicitly accepts degraded web citation quality. If translation-server returns multiple candidates, Yada returns `ambiguous` rather than guessing.
+If Zotero is not configured, Yada adds a `warnings` entry and structured `warning_details` for URL sources and continues with direct metadata, web-page metadata, or supplied metadata. Yada also warns when a URL appears to point to a file, download endpoint, or binary document rather than a canonical scholarly landing page; retry with a DOI, arXiv ID, repository record, publisher landing page, or exact title/authors/year when available. For bibliography/reference-file tasks with non-DOI web sources, agents should stop after `yada doctor` reports `needs_setup` and route to `$yada-zotero-setup`, unless the user explicitly accepts degraded web citation quality. If translation-server returns multiple candidates, Yada returns `ambiguous` rather than guessing.
 
 Treat translation-server as a short-lived localhost helper, not a persistent service. Run it only while resolving citations, send only public scholarly URLs, and stop it afterward:
 
@@ -220,7 +220,7 @@ Preferred flow:
 2. If `doctor` returns `needs_setup` and the task is a bibliography/reference-file task with non-DOI webpage/documentation/software URLs, stop before resolving the full bibliography and route to Yada Zotero setup.
 3. Pass all reliable evidence available: DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
 4. Use `yada batch` for multiple sources; inspect each item in `results` independently.
-5. Treat `warnings` as actionable, especially warnings that Zotero is not configured.
+5. Treat `warnings` and `warning_details` as actionable, especially warnings that Zotero is not configured or that a URL points to a file/download rather than a canonical landing page.
 6. Treat `status: resolved` as usable citation data only after checking provider, title, year, and warnings.
 7. If a URL alone is unresolved, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already present in the draft or source page.
 8. If Yada resolves from caller-provided fields, `metadata_provider` is `Supplied metadata`; verify those fields came from the source or draft.
