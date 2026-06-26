@@ -90,6 +90,24 @@ class WebMetadataTest(unittest.TestCase):
         self.assertIsNone(item.year)
         self.assertIsNone(item.csl_json["issued"])
 
+    def test_crossref_book_chapter_maps_to_incollection_fields(self):
+        work = {
+            "DOI": "10.0000/chapter",
+            "type": "book-chapter",
+            "title": ["Notes on the Analytical Engine"],
+            "author": [{"given": "Ada", "family": "Lovelace"}],
+            "published-print": {"date-parts": [[1843]]},
+            "container-title": ["Scientific Memoirs"],
+            "page": "666-731",
+            "URL": "https://doi.org/10.0000/chapter",
+        }
+
+        item = _item_from_crossref(work)
+
+        self.assertIn("@incollection{", item.bibtex)
+        self.assertIn("booktitle = {Scientific Memoirs}", item.bibtex)
+        self.assertIn("pages = {666-731}", item.bibtex)
+
     def test_title_similarity_rejects_unrelated_candidate(self):
         self.assertLess(_title_similarity("Attention is all you need", "A study of page 12345"), 0.72)
         self.assertGreater(_title_similarity("Attention is all you need", "Attention is all you need"), 0.99)
@@ -147,12 +165,16 @@ class WebMetadataTest(unittest.TestCase):
                 "DOI": "10.0000/example",
                 "url": "https://proceedings.mlr.press/example.html",
                 "publicationTitle": "Proceedings of Machine Learning Research",
+                "pages": "10-20",
             }
         )
 
         self.assertEqual(item.raw["metadata_provider"], "Zotero translation-server")
         self.assertEqual(item.authors, ["Ada Lovelace"])
         self.assertIn("Proceedings of Machine Learning Research", item.formatted_bibliography_entry)
+        self.assertIn("@inproceedings{", item.bibtex)
+        self.assertIn("booktitle = {Proceedings of Machine Learning Research}", item.bibtex)
+        self.assertIn("pages = {10-20}", item.bibtex)
 
     def test_zotero_translation_software_uses_misc_bibtex_entry(self):
         item = _item_from_zotero_translation(
@@ -515,6 +537,8 @@ class WebMetadataTest(unittest.TestCase):
     def test_common_source_type_hints_map_to_csl_and_bibtex_types(self):
         cases = [
             ("dataset", "dataset", "@misc{"),
+            ("conference paper", "paper-conference", "@inproceedings{"),
+            ("preprint", "posted-content", "@misc{"),
             ("technical report", "report", "@techreport{"),
             ("book", "book", "@book{"),
             ("book chapter", "chapter", "@incollection{"),
@@ -560,7 +584,50 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(item.csl_json["type"], "thesis")
         self.assertIn("@phdthesis{", item.bibtex)
 
-    def test_source_type_hint_can_make_webpage_article_like(self):
+    def test_master_thesis_hint_maps_to_mastersthesis_bibtex(self):
+        item = _item_from_supplied_source(
+            SourceInput(
+                title="Analytical Engine Notes",
+                authors=("Ada Lovelace",),
+                year="1843",
+                container="Example University",
+            )
+        )
+
+        self.assertTrue(web._apply_source_type_hint(item, web._normalize_source_type("masters thesis")))
+        self.assertEqual(item.csl_json["type"], "thesis")
+        self.assertIn("@mastersthesis{", item.bibtex)
+        self.assertIn("school = {Example University}", item.bibtex)
+
+    def test_report_standard_and_documentation_hints_map_expected_bibtex_fields(self):
+        report = _item_from_supplied_source(
+            SourceInput(
+                title="Interoperability Profile",
+                authors=("Ada Lovelace",),
+                year="1843",
+                container="Example Standards Body",
+            )
+        )
+        docs = _item_from_supplied_source(
+            SourceInput(
+                title="Example SDK Guide",
+                authors=("Ada Lovelace",),
+                year="1843",
+                container="Example Project",
+                url="https://example.test/docs",
+            )
+        )
+
+        self.assertTrue(web._apply_source_type_hint(report, web._normalize_source_type("standard")))
+        self.assertIn("@techreport{", report.bibtex)
+        self.assertIn("institution = {Example Standards Body}", report.bibtex)
+        self.assertIn("type = {Standard}", report.bibtex)
+
+        self.assertTrue(web._apply_source_type_hint(docs, web._normalize_source_type("documentation")))
+        self.assertIn("@misc{", docs.bibtex)
+        self.assertIn("howpublished = {Example Project}", docs.bibtex)
+
+    def test_source_type_hint_can_make_webpage_conference_paper(self):
         resolver = WebMetadataResolver(use_cache=False)
         resolver._request_text_cached = lambda url: "<html><title>Workshop Paper</title></html>"
 
@@ -568,7 +635,7 @@ class WebMetadataTest(unittest.TestCase):
 
         self.assertEqual(result["status"], "resolved")
         self.assertEqual(result["csl_json"]["type"], "paper-conference")
-        self.assertIn("@article{", result["bibtex"])
+        self.assertIn("@inproceedings{", result["bibtex"])
 
     def test_source_type_hint_does_not_override_doi_metadata(self):
         resolver = WebMetadataResolver(use_cache=False)

@@ -1296,8 +1296,8 @@ _SOURCE_TYPE_HINTS = {
     "conferencepaper": "paper-conference",
     "dataset": "dataset",
     "dissertation": "thesis",
-    "doctoral-dissertation": "thesis",
-    "doctoral-thesis": "thesis",
+    "doctoral-dissertation": "phdthesis",
+    "doctoral-thesis": "phdthesis",
     "document": "document",
     "documentation": "document",
     "encyclopedia": "entry-encyclopedia",
@@ -1311,17 +1311,17 @@ _SOURCE_TYPE_HINTS = {
     "legislation": "legislation",
     "magazine": "article-magazine",
     "magazine-article": "article-magazine",
-    "master-thesis": "thesis",
+    "master-thesis": "mastersthesis",
     "manual": "document",
-    "masters-thesis": "thesis",
-    "mastersthesis": "thesis",
+    "masters-thesis": "mastersthesis",
+    "mastersthesis": "mastersthesis",
     "motion-picture": "motion_picture",
     "newspaper": "article-newspaper",
     "newspaper-article": "article-newspaper",
     "paper-conference": "paper-conference",
     "patent": "patent",
-    "phd-dissertation": "thesis",
-    "phd-thesis": "thesis",
+    "phd-dissertation": "phdthesis",
+    "phd-thesis": "phdthesis",
     "podcast": "broadcast",
     "posted-content": "posted-content",
     "preprint": "posted-content",
@@ -1377,9 +1377,13 @@ def _work_has_strong_identifier(work: dict[str, Any]) -> bool:
 
 def _crossref_to_csl(work: dict[str, Any], citation_key: str) -> dict[str, Any]:
     doi = _clean_doi(work.get("DOI", ""))
+    work_type = str(work.get("type") or "article")
+    csl_type = "article-journal" if work_type == "journal-article" else work_type
+    if work_type in {"phdthesis", "mastersthesis"}:
+        csl_type = "thesis"
     return {
         "id": citation_key,
-        "type": "article-journal" if work.get("type") == "journal-article" else work.get("type", "article"),
+        "type": csl_type,
         "title": _first(work.get("title")),
         "author": [
             {"given": author.get("given"), "family": author.get("family")}
@@ -1457,10 +1461,15 @@ def _bibtex(work: dict[str, Any], citation_key: str) -> str:
     elif entry_type == "incollection":
         fields["booktitle"] = container
         fields["pages"] = work.get("page")
+    elif entry_type == "inproceedings":
+        fields["booktitle"] = container
+        fields["pages"] = work.get("page")
     elif entry_type in {"phdthesis", "mastersthesis"}:
         fields["school"] = container
     elif entry_type == "techreport":
         fields["institution"] = container
+        if report_type := _bibtex_report_type(work):
+            fields["type"] = report_type
     elif entry_type == "misc":
         fields["howpublished"] = container
     else:
@@ -1485,19 +1494,25 @@ def _bibtex_entry_type(work: dict[str, Any], fields: dict[str, Any]) -> str:
         "article-magazine",
         "article-newspaper",
         "article-journal",
-        "conference",
-        "conferencepaper",
         "journalarticle",
         "journal-article",
+    }
+    conference_types = {
+        "conference",
+        "conferencepaper",
         "paper-conference",
+        "proceedings",
+        "proceedings-article",
+        "proceedings-series",
+    }
+    preprint_types = {
         "posted-content",
         "preprint",
-        "proceedings-article",
     }
     book_types = {"book"}
-    collection_types = {"chapter", "entry-encyclopedia"}
+    collection_types = {"book-chapter", "chapter", "entry-encyclopedia", "reference-entry"}
     report_types = {"report", "standard"}
-    thesis_types = {"thesis"}
+    thesis_types = {"dissertation", "thesis", "phdthesis", "mastersthesis"}
     web_types = {
         "broadcast",
         "blogpost",
@@ -1515,23 +1530,42 @@ def _bibtex_entry_type(work: dict[str, Any], fields: dict[str, Any]) -> str:
         "website",
         "webpage",
     }
+    if work_type in conference_types:
+        return "inproceedings"
+    if work_type in preprint_types:
+        return "article" if _bibtex_has_strong_identifier(fields) else "misc"
     if work_type in article_types:
         return "article"
     if work_type in book_types:
         return "book"
     if work_type in collection_types:
         return "incollection"
+    if work_type == "mastersthesis":
+        return "mastersthesis"
     if work_type in thesis_types:
         return "phdthesis"
     if work_type in report_types:
         return "techreport"
     if work_type in web_types:
         return "misc"
-    if fields.get("doi") or fields.get("archivePrefix") or fields.get("eprint"):
+    if _bibtex_has_strong_identifier(fields):
         return "article"
     if fields.get("url") and not (fields.get("journal") and fields.get("author") and fields.get("year")):
         return "misc"
     return "article"
+
+
+def _bibtex_has_strong_identifier(fields: dict[str, Any]) -> bool:
+    return bool(fields.get("doi") or fields.get("archivePrefix") or fields.get("eprint"))
+
+
+def _bibtex_report_type(work: dict[str, Any]) -> str | None:
+    work_type = str(work.get("type") or "").lower()
+    if work_type == "standard":
+        return "Standard"
+    if work_type == "report":
+        return "Technical report"
+    return None
 
 
 def _bibliographic_query_from_url(url: str) -> str | None:

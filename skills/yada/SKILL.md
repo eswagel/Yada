@@ -65,7 +65,7 @@ Batch input may be a JSON array, an object with `items` or `entries`, or JSONL. 
 
 Use conservative source-type hints when the source category is known. Supported common hints include `article`, `journal article`, `conference paper`, `preprint`, `book`, `book chapter`, `thesis`, `dissertation`, `report`, `technical report`, `white paper`, `dataset`, `software`, `documentation`, `manual`, `website`, `webpage`, `blog post`, `standard`, `specification`, `patent`, `legal case`, `statute`, `presentation`, `slides`, `video`, `podcast`, `audio`, `newspaper article`, `magazine article`, `encyclopedia entry`, and `working paper`.
 
-Hints guide CSL/BibTeX rendering for weaker URL or supplied metadata without replacing strong DOI/arXiv metadata; unsupported hints are ignored with a warning. Yada maps article-like hints to `@article`, books to `@book`, chapters and encyclopedia entries to `@incollection`, thesis/dissertation hints to `@phdthesis` when no more specific degree information is available, reports/standards/working papers to `@techreport`, and dataset/software/docs/web/media/legal/patent hints to `@misc`.
+Hints guide CSL/BibTeX rendering for weaker URL or supplied metadata without replacing strong DOI/arXiv metadata; unsupported hints are ignored with a warning. Yada maps journal/newspaper/magazine article hints to `@article`, conference/proceedings hints to `@inproceedings`, weak preprint hints to `@misc`, books to `@book`, chapters and encyclopedia entries to `@incollection`, master's thesis hints to `@mastersthesis`, other thesis/dissertation hints to `@phdthesis`, reports/standards/working papers to `@techreport`, and dataset/software/docs/web/media/legal/patent hints to `@misc`.
 
 The script returns JSON. For `cite`, the main fields are:
 
