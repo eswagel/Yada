@@ -94,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
             default_bibliography_outputs,
             default_bibliography_report_output,
             load_bibliography_entries,
+            write_bibliography_agent_report,
             write_bibliography_report,
         )
 
@@ -118,12 +119,16 @@ def main(argv: list[str] | None = None) -> int:
             markdown_output=markdown_output,
             bibtex_output=bibtex_output,
             report_output=report_output,
+            agent_report_output=Path(args.agent_report_output) if args.agent_report_output else None,
             translation_server_url=args.translation_server_url,
             progress=BatchProgress("bibliography") if args.progress else None,
         )
         if report_output:
             write_bibliography_report(report_output, result)
-        print_json(compact_bibliography_summary(result, report_output))
+        agent_report_output = Path(args.agent_report_output) if args.agent_report_output else None
+        if agent_report_output:
+            write_bibliography_agent_report(agent_report_output, result)
+        print_json(compact_bibliography_summary(result, report_output, agent_report_output))
         return 0
 
     if args.command == "check":
@@ -186,6 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
     bibliography.add_argument("--markdown-output", help="Cleaned markdown path. Defaults to INPUT_STEM_CLEANED.md.")
     bibliography.add_argument("--bibtex-output", help="BibTeX path. Defaults to INPUT_STEM.bib.")
     bibliography.add_argument("--report-output", help="Full JSON report path. Defaults to INPUT_STEM_REPORT.json.")
+    bibliography.add_argument("--agent-report-output", help="Concise JSON report path for automation and agent handoff.")
     bibliography.add_argument("--no-markdown", action="store_true", help="Do not write cleaned markdown output.")
     bibliography.add_argument("--no-bibtex", action="store_true", help="Do not write BibTeX output.")
     bibliography.add_argument("--no-report", action="store_true", help="Do not write the full JSON report.")

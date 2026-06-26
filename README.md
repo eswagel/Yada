@@ -65,6 +65,7 @@ yada batch sources.json --output yada_results.json
 yada batch sources.json --output yada_results.json --progress
 yada bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib --report-output REFERENCES_REPORT.json
 yada bibliography sources.json --bibtex-output REFERENCES.bib
+yada bibliography sources.json --bibtex-output REFERENCES.bib --agent-report-output REFERENCES_AGENT_REPORT.json
 yada bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib --report-output REFERENCES_REPORT.json --progress
 yada doctor
 yada setup
@@ -76,6 +77,7 @@ Useful flags:
 - `--key`: override the generated citation key.
 - `--source-type`: optional citation type hint for `resolve`/`cite`. Supported common hints include `article`, `journal article`, `conference paper`, `preprint`, `book`, `book chapter`, `thesis`, `dissertation`, `report`, `technical report`, `white paper`, `dataset`, `software`, `documentation`, `manual`, `website`, `webpage`, `blog post`, `standard`, `specification`, `patent`, `legal case`, `statute`, `presentation`, `slides`, `video`, `podcast`, `audio`, `newspaper article`, `magazine article`, `encyclopedia entry`, and `working paper`.
 - `--markdown-output`, `--bibtex-output`, `--report-output`: select bibliography artifacts to write. If any output path is specified, only the specified outputs are written.
+- `--agent-report-output`: write a concise stable JSON report for automation without the full per-result payload.
 - `--no-markdown`, `--no-bibtex`, `--no-report`: disable default bibliography artifacts when no explicit output path is supplied.
 - `--no-cache`: skip metadata cache reads and writes.
 - `--cache-dir`: choose a specific metadata cache directory.
@@ -139,13 +141,14 @@ Use `yada bibliography` to build cleaned bibliography artifacts from a structure
 ```powershell
 yada bibliography agent_testing\yada_sources.json --markdown-output agent_testing\REFERENCES_CLEANED.md --bibtex-output agent_testing\REFERENCES.bib --report-output agent_testing\REFERENCES_REPORT.json
 yada bibliography agent_testing\yada_sources.json --bibtex-output agent_testing\REFERENCES.bib
+yada bibliography agent_testing\yada_sources.json --bibtex-output agent_testing\REFERENCES.bib --agent-report-output agent_testing\REFERENCES_AGENT_REPORT.json
 yada bibliography agent_testing\yada_sources.json --no-report
 yada bibliography agent_testing\yada_sources.json --bibtex-output agent_testing\REFERENCES.bib --progress
 ```
 
-Input must be JSON or JSONL. Entries use the same fields as `yada batch`, plus optional `section` and `summary` fields for cleaned markdown output. With no output flags, default output paths are `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json` for backward compatibility. If any of `--markdown-output`, `--bibtex-output`, or `--report-output` is supplied, Yada writes only the explicitly requested outputs; for example, `--bibtex-output REFERENCES.bib` writes only that BibTeX file. Use `--no-markdown`, `--no-bibtex`, or `--no-report` to remove one of the default outputs without spelling out the remaining paths. The stdout summary reports `null` for outputs that were not written.
+Input must be JSON or JSONL. Entries use the same fields as `yada batch`, plus optional `section` and `summary` fields for cleaned markdown output. With no output flags, default output paths are `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json` for backward compatibility. If any of `--markdown-output`, `--bibtex-output`, or `--report-output` is supplied, Yada writes only the explicitly requested outputs; for example, `--bibtex-output REFERENCES.bib` writes only that BibTeX file. `--agent-report-output` is an additional sidecar and does not change those selection rules. Use `--no-markdown`, `--no-bibtex`, or `--no-report` to remove one of the default outputs without spelling out the remaining paths. The stdout summary reports `null` for outputs that were not written and includes `agent_report_output` when requested.
 
-Add `--progress` for long bibliography runs to show stderr-only item progress while preserving the compact JSON summary on stdout. The BibTeX file includes resolved entries only; unresolved or invalid entries stay visible in the cleaned markdown and JSON report when those outputs are requested. Resolved BibTeX entries that still need review include concise `% Yada review` comments above the entry. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
+Add `--progress` for long bibliography runs to show stderr-only item progress while preserving the compact JSON summary on stdout. The BibTeX file includes resolved entries only; unresolved or invalid entries stay visible in the cleaned markdown and JSON report when those outputs are requested. In `.bib`-only workflows with no markdown or full report output, Yada appends a `% Yada unresolved/review summary` comment block to the end of the `.bib` so unresolved and review-needed keys are not lost. Resolved BibTeX entries that still need review include concise `% Yada review` comments above the entry. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings. The optional agent report is a concise JSON object with artifact paths, counts, unresolved keys, review-needed keys, warnings by key, warning details by key, status counts, and resolution-quality counts; it intentionally omits the full `results` payload.
 
 ## Direct Venue Support
 
