@@ -101,18 +101,25 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             parser.error(str(exc))
         default_markdown, default_bibtex = default_bibliography_outputs(input_path)
-        report_output = Path(args.report_output) if args.report_output else default_bibliography_report_output(input_path)
+        markdown_output, bibtex_output, report_output = selected_bibliography_outputs(
+            args,
+            parser,
+            default_markdown=default_markdown,
+            default_bibtex=default_bibtex,
+            default_report=default_bibliography_report_output(input_path),
+        )
         result = build_bibliography(
             entries,
             resolver=resolver,
             style=args.style,
             source_path=input_path,
-            markdown_output=Path(args.markdown_output) if args.markdown_output else default_markdown,
-            bibtex_output=Path(args.bibtex_output) if args.bibtex_output else default_bibtex,
+            markdown_output=markdown_output,
+            bibtex_output=bibtex_output,
             report_output=report_output,
             translation_server_url=args.translation_server_url,
         )
-        write_bibliography_report(report_output, result)
+        if report_output:
+            write_bibliography_report(report_output, result)
         print_json(compact_bibliography_summary(result, report_output))
         return 0
 
@@ -175,6 +182,9 @@ def build_parser() -> argparse.ArgumentParser:
     bibliography.add_argument("--markdown-output", help="Cleaned markdown path. Defaults to INPUT_STEM_CLEANED.md.")
     bibliography.add_argument("--bibtex-output", help="BibTeX path. Defaults to INPUT_STEM.bib.")
     bibliography.add_argument("--report-output", help="Full JSON report path. Defaults to INPUT_STEM_REPORT.json.")
+    bibliography.add_argument("--no-markdown", action="store_true", help="Do not write cleaned markdown output.")
+    bibliography.add_argument("--no-bibtex", action="store_true", help="Do not write BibTeX output.")
+    bibliography.add_argument("--no-report", action="store_true", help="Do not write the full JSON report.")
 
     check = subparsers.add_parser("check", help="Find structured citation placeholders in a draft.")
     check.add_argument("draft", help="Markdown or text file to scan.")
@@ -188,6 +198,45 @@ def build_parser() -> argparse.ArgumentParser:
     add_translation_server_arg(setup_parser, suppress_default=True)
 
     return parser
+
+
+def selected_bibliography_outputs(
+    args: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+    *,
+    default_markdown: Path,
+    default_bibtex: Path,
+    default_report: Path,
+) -> tuple[Path | None, Path | None, Path | None]:
+    output_options = (
+        ("markdown", "markdown_output", "no_markdown", default_markdown),
+        ("bibtex", "bibtex_output", "no_bibtex", default_bibtex),
+        ("report", "report_output", "no_report", default_report),
+    )
+    for label, output_attr, disabled_attr, _default in output_options:
+        if getattr(args, output_attr) and getattr(args, disabled_attr):
+            parser.error(f"--{output_attr.replace('_', '-')} cannot be combined with --no-{label}")
+
+    any_explicit_output = any(
+        getattr(args, output_attr)
+        for _label, output_attr, _disabled_attr, _default in output_options
+    )
+    selected: list[Path | None] = []
+    for _label, output_attr, disabled_attr, default in output_options:
+        explicit_path = getattr(args, output_attr)
+        disabled = getattr(args, disabled_attr)
+        if disabled:
+            selected.append(None)
+        elif explicit_path:
+            selected.append(Path(explicit_path))
+        elif any_explicit_output:
+            selected.append(None)
+        else:
+            selected.append(default)
+
+    if all(path is None for path in selected):
+        parser.error("No bibliography outputs selected.")
+    return selected[0], selected[1], selected[2]
 
 
 def add_runtime_args(parser: argparse.ArgumentParser, *, suppress_defaults: bool = False) -> None:

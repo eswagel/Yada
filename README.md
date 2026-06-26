@@ -63,6 +63,7 @@ yada cite --doi "10.1364/oe.442532" --bibtex-only --key swagel2021linear
 yada batch sources.json
 yada batch sources.json --output yada_results.json
 yada bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib --report-output REFERENCES_REPORT.json
+yada bibliography sources.json --bibtex-output REFERENCES.bib
 yada doctor
 yada setup
 ```
@@ -72,6 +73,8 @@ Useful flags:
 - `--bibtex-only`: print only the BibTeX entry.
 - `--key`: override the generated citation key.
 - `--source-type`: optional citation type hint for `resolve`/`cite`, such as `software`, `website`, `blog`, `preprint`, `conference`, `article`, or `documentation`.
+- `--markdown-output`, `--bibtex-output`, `--report-output`: select bibliography artifacts to write. If any output path is specified, only the specified outputs are written.
+- `--no-markdown`, `--no-bibtex`, `--no-report`: disable default bibliography artifacts when no explicit output path is supplied.
 - `--no-cache`: skip metadata cache reads and writes.
 - `--cache-dir`: choose a specific metadata cache directory.
 - `--translation-server-url`: Zotero translation-server base URL, for example `http://127.0.0.1:1969`. Omit to use direct metadata only.
@@ -127,13 +130,17 @@ Batch output includes `resolution_quality_counts`, `needs_review`, `warnings_by_
 
 ## Bibliography workflow
 
-Use `yada bibliography` to build cleaned bibliography artifacts from a structured source list. The command reuses batch resolution, writes cleaned markdown, BibTeX, and a full JSON report, then prints only a compact summary to stdout.
+Use `yada bibliography` to build cleaned bibliography artifacts from a structured source list. The command reuses batch resolution and prints only a compact summary to stdout.
 
 ```powershell
 yada bibliography agent_testing\yada_sources.json --markdown-output agent_testing\REFERENCES_CLEANED.md --bibtex-output agent_testing\REFERENCES.bib --report-output agent_testing\REFERENCES_REPORT.json
+yada bibliography agent_testing\yada_sources.json --bibtex-output agent_testing\REFERENCES.bib
+yada bibliography agent_testing\yada_sources.json --no-report
 ```
 
-Input must be JSON or JSONL. Entries use the same fields as `yada batch`, plus optional `section` and `summary` fields for cleaned markdown output. Default output paths are `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json`. The BibTeX file includes resolved entries only; unresolved or invalid entries stay visible in the cleaned markdown and JSON report. Resolved BibTeX entries that still need review include concise `% Yada review` comments above the entry. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
+Input must be JSON or JSONL. Entries use the same fields as `yada batch`, plus optional `section` and `summary` fields for cleaned markdown output. With no output flags, default output paths are `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json` for backward compatibility. If any of `--markdown-output`, `--bibtex-output`, or `--report-output` is supplied, Yada writes only the explicitly requested outputs; for example, `--bibtex-output REFERENCES.bib` writes only that BibTeX file. Use `--no-markdown`, `--no-bibtex`, or `--no-report` to remove one of the default outputs without spelling out the remaining paths. The stdout summary reports `null` for outputs that were not written.
+
+The BibTeX file includes resolved entries only; unresolved or invalid entries stay visible in the cleaned markdown and JSON report when those outputs are requested. Resolved BibTeX entries that still need review include concise `% Yada review` comments above the entry. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
 
 ## Direct Venue Support
 

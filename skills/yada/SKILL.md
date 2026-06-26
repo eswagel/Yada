@@ -50,6 +50,7 @@ python scripts/yada_cite.py resolve --title "Analysis of complex multidimensiona
 python scripts/yada_cite.py batch sources.json
 python scripts/yada_cite.py batch sources.json --output yada_results.json
 python scripts/yada_cite.py bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib --report-output REFERENCES_REPORT.json
+python scripts/yada_cite.py bibliography sources.json --bibtex-output REFERENCES.bib
 python scripts/yada_cite.py doctor
 python scripts/yada_cite.py setup
 ```
@@ -81,7 +82,7 @@ For `resolve`, also use:
 - `csl_json`
 - `bibtex`
 
-For bibliography artifacts, use `bibliography` with the same structured JSON/JSONL input accepted by `batch`. The command writes cleaned markdown, BibTeX, and a full JSON report, defaulting to `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json`, then prints a compact summary. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON report for review. Weak resolved BibTeX entries include concise `% Yada review` comments above the entry. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
+For bibliography artifacts, use `bibliography` with the same structured JSON/JSONL input accepted by `batch`. With no output flags, the command writes cleaned markdown, BibTeX, and a full JSON report, defaulting to `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json`, then prints a compact summary. If any of `--markdown-output`, `--bibtex-output`, or `--report-output` is supplied, only the explicitly requested outputs are written; for a `.bib`-only workflow, pass only `--bibtex-output REFERENCES.bib`. Use `--no-markdown`, `--no-bibtex`, or `--no-report` to disable one of the default outputs. The stdout summary reports `null` for outputs that were not written. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON report when those outputs are requested. Weak resolved BibTeX entries include concise `% Yada review` comments above the entry. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
 
 ## Runtime
 
