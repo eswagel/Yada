@@ -62,8 +62,10 @@ yada resolve --url "https://example.org/docs" --title "Library Documentation" --
 yada cite --doi "10.1364/oe.442532" --bibtex-only --key swagel2021linear
 yada batch sources.json
 yada batch sources.json --output yada_results.json
+yada batch sources.json --output yada_results.json --progress
 yada bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib --report-output REFERENCES_REPORT.json
 yada bibliography sources.json --bibtex-output REFERENCES.bib
+yada bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib --report-output REFERENCES_REPORT.json --progress
 yada doctor
 yada setup
 ```
@@ -78,6 +80,7 @@ Useful flags:
 - `--no-cache`: skip metadata cache reads and writes.
 - `--cache-dir`: choose a specific metadata cache directory.
 - `--translation-server-url`: Zotero translation-server base URL, for example `http://127.0.0.1:1969`. Omit to use direct metadata only.
+- `--progress`: for `batch` and `bibliography`, write concise per-item progress and final counts to stderr. Stdout remains JSON.
 
 The default cache lives outside the working repository:
 
@@ -124,9 +127,10 @@ For large bibliographies, write the full JSON to disk and print only a compact s
 
 ```powershell
 yada batch sources.json --output yada_results.json
+yada batch sources.json --output yada_results.json --progress
 ```
 
-Batch output includes `resolution_quality_counts`, `needs_review`, `warnings_by_key`, and `warning_details_by_key`. `warnings` remains a human-readable string list for compatibility; `warning_details` adds stable `code`, `message`, and `suggested_actions` fields for automation. When public metadata is missing conservative fields, Yada may fill authors, year, title, container, or URL from caller-supplied input and records `supplied_fields_used`, `supplied_fields_unused`, and `metadata_merge` with per-field sources, value-level `field_records`, and `mismatches` when supplied title/authors/year/container values differ from public metadata. `source_type` hints guide CSL/BibTeX rendering for weaker URL or supplied metadata without replacing strong DOI/arXiv metadata; unsupported hints are ignored with a warning. Treat `resolved_supplied`, `resolved_partial`, missing authors/year, supplied field fills, and warnings as review items before using the bibliography unattended.
+Batch output includes `resolution_quality_counts`, `needs_review`, `warnings_by_key`, and `warning_details_by_key`. `warnings` remains a human-readable string list for compatibility; `warning_details` adds stable `code`, `message`, and `suggested_actions` fields for automation. Use `--progress` for long runs when an interactive operator needs visibility; progress is written to stderr with item indexes, keys/titles when available, status, and final counts, so stdout stays parseable JSON. When public metadata is missing conservative fields, Yada may fill authors, year, title, container, or URL from caller-supplied input and records `supplied_fields_used`, `supplied_fields_unused`, and `metadata_merge` with per-field sources, value-level `field_records`, and `mismatches` when supplied title/authors/year/container values differ from public metadata. `source_type` hints guide CSL/BibTeX rendering for weaker URL or supplied metadata without replacing strong DOI/arXiv metadata; unsupported hints are ignored with a warning. Treat `resolved_supplied`, `resolved_partial`, missing authors/year, supplied field fills, and warnings as review items before using the bibliography unattended.
 
 ## Bibliography workflow
 
@@ -136,11 +140,12 @@ Use `yada bibliography` to build cleaned bibliography artifacts from a structure
 yada bibliography agent_testing\yada_sources.json --markdown-output agent_testing\REFERENCES_CLEANED.md --bibtex-output agent_testing\REFERENCES.bib --report-output agent_testing\REFERENCES_REPORT.json
 yada bibliography agent_testing\yada_sources.json --bibtex-output agent_testing\REFERENCES.bib
 yada bibliography agent_testing\yada_sources.json --no-report
+yada bibliography agent_testing\yada_sources.json --bibtex-output agent_testing\REFERENCES.bib --progress
 ```
 
 Input must be JSON or JSONL. Entries use the same fields as `yada batch`, plus optional `section` and `summary` fields for cleaned markdown output. With no output flags, default output paths are `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json` for backward compatibility. If any of `--markdown-output`, `--bibtex-output`, or `--report-output` is supplied, Yada writes only the explicitly requested outputs; for example, `--bibtex-output REFERENCES.bib` writes only that BibTeX file. Use `--no-markdown`, `--no-bibtex`, or `--no-report` to remove one of the default outputs without spelling out the remaining paths. The stdout summary reports `null` for outputs that were not written.
 
-The BibTeX file includes resolved entries only; unresolved or invalid entries stay visible in the cleaned markdown and JSON report when those outputs are requested. Resolved BibTeX entries that still need review include concise `% Yada review` comments above the entry. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
+Add `--progress` for long bibliography runs to show stderr-only item progress while preserving the compact JSON summary on stdout. The BibTeX file includes resolved entries only; unresolved or invalid entries stay visible in the cleaned markdown and JSON report when those outputs are requested. Resolved BibTeX entries that still need review include concise `% Yada review` comments above the entry. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
 
 ## Direct Venue Support
 

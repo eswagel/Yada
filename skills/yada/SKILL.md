@@ -26,7 +26,7 @@ On macOS/Linux, the same script works with `python3`.
 4. Pass all reliable evidence available. DOI, arXiv ID, canonical URL, exact title, authors, year, venue, and source-type hint can be combined in one call.
 5. Run `scripts/yada_cite.py cite` for user-facing citation text, `resolve` when the caller needs structured metadata, CSL JSON, or BibTeX, `batch` for multiple source records, or `bibliography` for cleaned Markdown and BibTeX artifacts from a structured source list.
 6. Return the tool output as the source of truth. Do not invent missing citation fields.
-7. For large batch output, use `--output path` so full JSON is saved to disk instead of truncated in terminal logs.
+7. For large batch output, use `--output path` so full JSON is saved to disk instead of truncated in terminal logs. Add `--progress` for long `batch` or `bibliography` runs when an operator needs visibility; progress is written to stderr, while stdout remains JSON.
 8. For batch output, inspect `status_counts`, `resolution_quality_counts`, `needs_review`, `warnings_by_key`, `warning_details_by_key`, and each item in `results`; an unresolved item does not make the whole batch fail.
 9. Treat `warnings`, `warning_details`, and `needs_review` as actionable. If a result warns that Zotero is not configured, report that limitation and scrutinize webpage metadata before using it. If a result warns that a URL points to a file/download instead of a canonical landing page, retry with a DOI, arXiv ID, repository record, publisher landing page, or exact title/authors/year when available.
 10. If a URL alone returns `unresolved`, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already available.
@@ -49,13 +49,15 @@ python scripts/yada_cite.py cite --url "https://example.org/page" --translation-
 python scripts/yada_cite.py resolve --title "Analysis of complex multidimensional optical spectra by linear prediction"
 python scripts/yada_cite.py batch sources.json
 python scripts/yada_cite.py batch sources.json --output yada_results.json
+python scripts/yada_cite.py batch sources.json --output yada_results.json --progress
 python scripts/yada_cite.py bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib --report-output REFERENCES_REPORT.json
 python scripts/yada_cite.py bibliography sources.json --bibtex-output REFERENCES.bib
+python scripts/yada_cite.py bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib --report-output REFERENCES_REPORT.json --progress
 python scripts/yada_cite.py doctor
 python scripts/yada_cite.py setup
 ```
 
-Batch input may be a JSON array, an object with `items` or `entries`, or JSONL. Each entry supports `doi`, `url`, `arxiv`, `title`, optional supplied metadata fields `author`/`authors`, `year`, `container`, optional `source_type`, and optional `key`. Structured inputs also accept `type` as an alias for `source_type`:
+Batch input may be a JSON array, an object with `items` or `entries`, or JSONL. Each entry supports `doi`, `url`, `arxiv`, `title`, optional supplied metadata fields `author`/`authors`, `year`, `container`, optional `source_type`, and optional `key`. Structured inputs also accept `type` as an alias for `source_type`. For long runs, pass `--progress` to get concise stderr-only item progress with index/count, key/title when available, status, and final counts:
 
 ```json
 {"items":[{"key":"swagel2021linear","doi":"10.1364/oe.442532","title":"Analysis of complex multidimensional optical spectra by linear prediction","authors":["E. Swagel","J. Paul"],"year":"2021","container":"Optics Express"},{"url":"https://example.org/library","title":"Example Library","source_type":"software"}]}
@@ -82,7 +84,7 @@ For `resolve`, also use:
 - `csl_json`
 - `bibtex`
 
-For bibliography artifacts, use `bibliography` with the same structured JSON/JSONL input accepted by `batch`. With no output flags, the command writes cleaned markdown, BibTeX, and a full JSON report, defaulting to `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json`, then prints a compact summary. If any of `--markdown-output`, `--bibtex-output`, or `--report-output` is supplied, only the explicitly requested outputs are written; for a `.bib`-only workflow, pass only `--bibtex-output REFERENCES.bib`. Use `--no-markdown`, `--no-bibtex`, or `--no-report` to disable one of the default outputs. The stdout summary reports `null` for outputs that were not written. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON report when those outputs are requested. Weak resolved BibTeX entries include concise `% Yada review` comments above the entry. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
+For bibliography artifacts, use `bibliography` with the same structured JSON/JSONL input accepted by `batch`. With no output flags, the command writes cleaned markdown, BibTeX, and a full JSON report, defaulting to `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json`, then prints a compact summary. If any of `--markdown-output`, `--bibtex-output`, or `--report-output` is supplied, only the explicitly requested outputs are written; for a `.bib`-only workflow, pass only `--bibtex-output REFERENCES.bib`. Use `--no-markdown`, `--no-bibtex`, or `--no-report` to disable one of the default outputs. Add `--progress` for long bibliography runs; progress goes to stderr and does not corrupt the compact JSON stdout. The stdout summary reports `null` for outputs that were not written. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON report when those outputs are requested. Weak resolved BibTeX entries include concise `% Yada review` comments above the entry. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
 
 ## Runtime
 
