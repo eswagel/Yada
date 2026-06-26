@@ -496,28 +496,82 @@ class CliTest(unittest.TestCase):
 
     def test_doctor_reports_zotero_setup_status(self):
         output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            code = main(["doctor"])
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("YADA_TRANSLATION_SERVER_URL", None)
+            with patch("yada.cli.translation_server_reachable", return_value=False) as probe:
+                with contextlib.redirect_stdout(output):
+                    code = main(["doctor"])
 
         payload = json.loads(output.getvalue())
-        self.assertIn(code, {0, 2})
-        self.assertIn(payload["status"], {"ok", "needs_setup"})
+        self.assertEqual(code, 2)
+        probe.assert_called_once_with("http://127.0.0.1:1969")
+        self.assertEqual(payload["status"], "needs_setup")
         self.assertIn("zotero_translation_server", payload)
+        self.assertFalse(payload["zotero_translation_server"]["configured_default"])
+        self.assertEqual(payload["zotero_translation_server"]["url_source"], "probe_default")
         self.assertIn("Strongly recommend", payload["recommendation"])
         self.assertIn("stop before resolving the full bibliography", payload["agent_action"])
         self.assertIn("setup", payload)
 
     def test_doctor_uses_translation_server_web_probe(self):
         output = io.StringIO()
-        with patch("yada.cli.translation_server_reachable", return_value=True) as probe:
-            with contextlib.redirect_stdout(output):
-                code = main(["doctor"])
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("YADA_TRANSLATION_SERVER_URL", None)
+            with patch("yada.cli.translation_server_reachable", return_value=True) as probe:
+                with contextlib.redirect_stdout(output):
+                    code = main(["doctor"])
 
         payload = json.loads(output.getvalue())
         self.assertEqual(code, 0)
         probe.assert_called_once_with("http://127.0.0.1:1969")
         self.assertEqual(payload["status"], "ok")
         self.assertEqual(payload["zotero_translation_server"]["checked_url"], "http://127.0.0.1:1969/web")
+        self.assertFalse(payload["zotero_translation_server"]["configured_default"])
+        self.assertEqual(payload["zotero_translation_server"]["url_source"], "probe_default")
+        self.assertIn("reachable at http://127.0.0.1:1969", payload["recommendation"])
+        self.assertIn("not configured as the default", payload["recommendation"])
+        self.assertIn("Pass --translation-server-url http://127.0.0.1:1969", payload["recommendation"])
+        self.assertIn("YADA_TRANSLATION_SERVER_URL=http://127.0.0.1:1969", payload["recommendation"])
+        self.assertNotIn("Strongly recommend configuring", payload["recommendation"])
+
+    def test_doctor_reports_env_configured_translation_server_as_ready(self):
+        output = io.StringIO()
+        with patch.dict(os.environ, {"YADA_TRANSLATION_SERVER_URL": "http://127.0.0.1:1969"}, clear=False):
+            with patch("yada.cli.translation_server_reachable", return_value=True) as probe:
+                with contextlib.redirect_stdout(output):
+                    code = main(["doctor"])
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        probe.assert_called_once_with("http://127.0.0.1:1969")
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["zotero_translation_server"]["configured_url"], "http://127.0.0.1:1969")
+        self.assertTrue(payload["zotero_translation_server"]["configured_default"])
+        self.assertEqual(payload["zotero_translation_server"]["url_source"], "env")
+        self.assertIn("reachable and configured via YADA_TRANSLATION_SERVER_URL", payload["recommendation"])
+        self.assertIn("Yada is ready", payload["recommendation"])
+        self.assertNotIn("Strongly recommend configuring", payload["recommendation"])
+
+    def test_doctor_reports_explicit_url_as_reachable_but_not_default(self):
+        output = io.StringIO()
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("YADA_TRANSLATION_SERVER_URL", None)
+            with patch("yada.cli.translation_server_reachable", return_value=True) as probe:
+                with contextlib.redirect_stdout(output):
+                    code = main(["doctor", "--translation-server-url", "http://127.0.0.1:1969"])
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        probe.assert_called_once_with("http://127.0.0.1:1969")
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["zotero_translation_server"]["configured_url"], "http://127.0.0.1:1969")
+        self.assertFalse(payload["zotero_translation_server"]["configured_default"])
+        self.assertEqual(payload["zotero_translation_server"]["url_source"], "explicit")
+        self.assertIn("through an explicit URL", payload["recommendation"])
+        self.assertIn("not configured as the default", payload["recommendation"])
+        self.assertIn("Pass --translation-server-url http://127.0.0.1:1969", payload["recommendation"])
+        self.assertIn("YADA_TRANSLATION_SERVER_URL=http://127.0.0.1:1969", payload["recommendation"])
+        self.assertNotIn("Strongly recommend configuring", payload["recommendation"])
 
     def test_setup_is_detect_only_and_requires_confirmation(self):
         output = io.StringIO()
