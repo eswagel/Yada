@@ -256,6 +256,44 @@ class CliTest(unittest.TestCase):
         self.assertIn("needs_review", full)
         self.assertEqual(full["needs_review"][0]["reasons"], ["unresolved"])
 
+    def test_batch_progress_writes_stderr_and_preserves_json_stdout_with_output(self):
+        batch = Path(__file__).with_name("_batch_progress_fixture.json")
+        output_path = Path(__file__).with_name("_batch_progress_result.json")
+        batch.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {"key": "ashkin1970", "doi": "10.1103/physrevlett.24.156"},
+                        {"key": "missing", "title": "missing title"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        error = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
+                code = main(["--demo", "batch", str(batch), "--output", str(output_path), "--progress"])
+
+            summary = json.loads(output.getvalue())
+            full = json.loads(output_path.read_text(encoding="utf-8"))
+        finally:
+            for path in (batch, output_path):
+                if path.exists():
+                    os.remove(path)
+
+        progress = error.getvalue()
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["output"], str(output_path))
+        self.assertNotIn("results", summary)
+        self.assertEqual(full["status_counts"], {"resolved": 1, "unresolved": 1})
+        self.assertIn("yada batch [1/2] ashkin1970", progress)
+        self.assertIn("yada batch [2/2] missing - missing title: unresolved", progress)
+        self.assertIn("yada batch done: 2 items", progress)
+        self.assertIn("resolved=1", progress)
+        self.assertIn("unresolved=1", progress)
+
     def test_batch_summary_separates_fallback_warnings_by_key(self):
         payload = {
             "results": [
@@ -523,6 +561,50 @@ class CliTest(unittest.TestCase):
                 if path.exists():
                     os.remove(path)
 
+    def test_bibliography_progress_writes_stderr_and_preserves_json_stdout_with_report_output(self):
+        source = Path(__file__).with_name("_bibliography_progress_sources.json")
+        markdown = Path(__file__).with_name("_bibliography_progress_cleaned.md")
+        bibtex = Path(__file__).with_name("_bibliography_progress.bib")
+        report = Path(__file__).with_name("_bibliography_progress_report.json")
+        source.write_text(
+            json.dumps({"items": [{"key": "ashkin1970", "title": "Trapping Paper", "doi": "10.1103/physrevlett.24.156"}]}),
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        error = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
+                code = main(
+                    [
+                        "--demo",
+                        "bibliography",
+                        str(source),
+                        "--markdown-output",
+                        str(markdown),
+                        "--bibtex-output",
+                        str(bibtex),
+                        "--report-output",
+                        str(report),
+                        "--progress",
+                    ]
+                )
+            summary = json.loads(output.getvalue())
+            full_report = json.loads(report.read_text(encoding="utf-8"))
+        finally:
+            for path in (source, markdown, bibtex, report):
+                if path.exists():
+                    os.remove(path)
+
+        progress = error.getvalue()
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["report_output"], str(report))
+        self.assertNotIn("results", summary)
+        self.assertEqual(full_report["status_counts"], {"resolved": 1})
+        self.assertIn("yada bibliography [1/1] ashkin1970", progress)
+        self.assertIn("Acceleration and Trapping of Particles by Radiation Pressure", progress)
+        self.assertIn("yada bibliography done: 1 item; resolved=1; needs_review=0", progress)
+
+    def test_bibliography_markdown_needs_review(self):
         source = Path(__file__).with_name("_bibliography_review_sources.json")
         markdown = Path(__file__).with_name("_bibliography_review_cleaned.md")
         bibtex = Path(__file__).with_name("_bibliography_review.bib")

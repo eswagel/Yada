@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shlex
 from pathlib import Path
+from typing import Callable
 
 from .cli import load_batch_entries, resolve_batch
 
@@ -23,8 +24,9 @@ def build_bibliography(
     bibtex_output: Path | None,
     report_output: Path | None = None,
     translation_server_url: str | None = None,
+    progress: Callable[..., None] | None = None,
 ) -> dict:
-    batch = resolve_batch(entries, resolver=resolver, style=style, source_path=source_path)
+    batch = resolve_batch(entries, resolver=resolver, style=style, source_path=source_path, progress=progress)
     preserve_bibliography_fields(batch["results"], entries)
     resolved = [item for item in batch["results"] if item.get("status") == "resolved"]
     unresolved = [item for item in batch["results"] if item.get("status") != "resolved"]

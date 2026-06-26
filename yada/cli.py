@@ -9,6 +9,7 @@ import shutil
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Callable
 
 from .demo import DemoResolver
 from .models import SourceInput
@@ -77,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
             resolver=resolver,
             style=args.style,
             source_path=Path(args.input),
+            progress=BatchProgress("batch") if args.progress else None,
         )
         if args.output:
             write_json(Path(args.output), result)
@@ -111,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
             bibtex_output=Path(args.bibtex_output) if args.bibtex_output else default_bibtex,
             report_output=report_output,
             translation_server_url=args.translation_server_url,
+            progress=BatchProgress("bibliography") if args.progress else None,
         )
         write_bibliography_report(report_output, result)
         print_json(compact_bibliography_summary(result, report_output))
@@ -164,6 +167,7 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("input", help="JSON array/object or JSONL file containing citation inputs.")
     batch.add_argument("--style", default="apa", help="CSL style name, such as apa or chicago-note-bibliography.")
     batch.add_argument("--output", help="Write full batch JSON to this path and print a compact summary.")
+    batch.add_argument("--progress", action="store_true", help="Write concise batch progress to stderr.")
 
     bibliography = subparsers.add_parser(
         "bibliography",
@@ -175,6 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
     bibliography.add_argument("--markdown-output", help="Cleaned markdown path. Defaults to INPUT_STEM_CLEANED.md.")
     bibliography.add_argument("--bibtex-output", help="BibTeX path. Defaults to INPUT_STEM.bib.")
     bibliography.add_argument("--report-output", help="Full JSON report path. Defaults to INPUT_STEM_REPORT.json.")
+    bibliography.add_argument("--progress", action="store_true", help="Write concise bibliography progress to stderr.")
 
     check = subparsers.add_parser("check", help="Find structured citation placeholders in a draft.")
     check.add_argument("draft", help="Markdown or text file to scan.")
@@ -276,10 +281,22 @@ def normalize_batch_entries(payload: object) -> list[dict]:
     return [entry if isinstance(entry, dict) else {"__yada_invalid_entry__": entry} for entry in payload]
 
 
-def resolve_batch(entries: list[dict], *, resolver, style: str, source_path: Path) -> dict:
+def resolve_batch(
+    entries: list[dict],
+    *,
+    resolver,
+    style: str,
+    source_path: Path,
+    progress: Callable[..., None] | None = None,
+) -> dict:
     results = []
+    if progress:
+        progress("start", total=len(entries), source_path=source_path)
     for index, entry in enumerate(entries):
-        results.append(resolve_batch_entry(entry, index=index, resolver=resolver, style=style))
+        result = resolve_batch_entry(entry, index=index, resolver=resolver, style=style)
+        results.append(result)
+        if progress:
+            progress("item", index=index, total=len(entries), entry=entry, result=result)
 
     status_counts: dict[str, int] = {}
     for result in results:
@@ -296,7 +313,67 @@ def resolve_batch(entries: list[dict], *, resolver, style: str, source_path: Pat
         "results": results,
     }
     add_batch_review_summary(payload)
+    if progress:
+        progress("complete", payload=payload)
     return payload
+
+
+class BatchProgress:
+    def __init__(self, label: str, stream=None) -> None:
+        self.label = label
+        self.stream = stream
+
+    def __call__(self, event: str, **payload) -> None:
+        stream = self.stream or sys.stderr
+        if event == "start":
+            total = payload["total"]
+            print(f"yada {self.label}: resolving {total} item{'s' if total != 1 else ''}", file=stream)
+            return
+        if event == "item":
+            print(self.item_line(payload), file=stream)
+            return
+        if event == "complete":
+            print(self.complete_line(payload["payload"]), file=stream)
+
+    def item_line(self, payload: dict) -> str:
+        index = int(payload["index"]) + 1
+        total = int(payload["total"])
+        result = payload["result"]
+        entry = payload["entry"]
+        status = result.get("status", "unknown")
+        label = progress_item_label(entry, result)
+        if label:
+            return f"yada {self.label} [{index}/{total}] {label}: {status}"
+        return f"yada {self.label} [{index}/{total}]: {status}"
+
+    def complete_line(self, payload: dict) -> str:
+        counts = ", ".join(f"{key}={value}" for key, value in sorted(payload.get("status_counts", {}).items()))
+        review_count = len(payload.get("needs_review", []))
+        counts_text = f"; {counts}" if counts else ""
+        return f"yada {self.label} done: {payload.get('count', 0)} item{'s' if payload.get('count') != 1 else ''}{counts_text}; needs_review={review_count}"
+
+
+def progress_item_label(entry: dict, result: dict) -> str:
+    key = string_or_none(result.get("key") or result.get("citation_key") or entry.get("key"))
+    title = string_or_none(result.get("title") or entry.get("title"))
+    if key and title:
+        return f"{key} - {truncate_progress_text(title)}"
+    if key:
+        return key
+    if title:
+        return truncate_progress_text(title)
+    for field in ("doi", "arxiv", "url"):
+        value = string_or_none(entry.get(field) or result.get(field))
+        if value:
+            return truncate_progress_text(value)
+    return ""
+
+
+def truncate_progress_text(value: str, limit: int = 80) -> str:
+    collapsed = " ".join(value.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    return collapsed[: limit - 3].rstrip() + "..."
 
 
 def add_batch_review_summary(payload: dict) -> None:
