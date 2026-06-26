@@ -524,6 +524,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(payload["warning_details_by_key"]["wrong-doi"][0]["code"], "metadata_conflict")
         self.assertEqual(payload["warning_details_by_key"]["wrong-doi"][0]["severity"], "high")
         self.assertEqual(payload["warning_details_by_key"]["routine"][0]["severity"], "low")
+        self.assertEqual(compact["high_risk_warning_keys"], ["wrong-doi"])
         self.assertEqual(compact["high_risk_review_keys"], ["wrong-doi"])
 
     def test_bibliography_writes_markdown_and_bibtex_from_json_sources(self):
@@ -657,7 +658,9 @@ class CliTest(unittest.TestCase):
                     "entries_written": 1,
                     "unresolved_keys": [],
                     "review_needed_keys": [],
-                    "high_risk_review_keys": [],
+                    "high_risk_warning_keys": [],
+                    "bibtex_quality_keys": [],
+                    "attention_keys": [],
                     "lower_risk_review_count": 0,
                     "artifacts": {
                         "markdown_output": None,
@@ -666,6 +669,7 @@ class CliTest(unittest.TestCase):
                         "agent_report_output": None,
                     },
                     "bibtex_quality_status": "ok",
+                    "bibtex_quality_finding_count": 0,
                 },
             )
             self.assertEqual(
@@ -711,7 +715,9 @@ class CliTest(unittest.TestCase):
             self.assertEqual(payload["agent_summary"]["entries_written"], 1)
             self.assertEqual(payload["agent_summary"]["unresolved_keys"], ["missing"])
             self.assertEqual(payload["agent_summary"]["review_needed_keys"], ["missing"])
-            self.assertEqual(payload["agent_summary"]["high_risk_review_keys"], ["missing"])
+            self.assertEqual(payload["agent_summary"]["high_risk_warning_keys"], [])
+            self.assertEqual(payload["agent_summary"]["bibtex_quality_keys"], [])
+            self.assertEqual(payload["agent_summary"]["attention_keys"], ["missing"])
             self.assertEqual(payload["agent_summary"]["lower_risk_review_count"], 0)
             self.assertEqual(payload["agent_summary"]["artifacts"]["bibtex_output"], str(bibtex))
             self.assertEqual(payload["agent_summary"]["bibtex_quality_status"], "ok")
@@ -1034,6 +1040,12 @@ class CliTest(unittest.TestCase):
             self.assertEqual(compact["resolution_status_counts"]["resolved_public"], 1)
             self.assertEqual(compact["resolution_status_counts"]["resolved_partial"], 1)
             self.assertEqual(compact["resolution_status_counts"]["resolved_supplied"], 1)
+            self.assertNotIn("needs_review", compact)
+            self.assertNotIn("warnings_by_key", compact)
+            self.assertNotIn("warning_details_by_key", compact)
+            self.assertEqual(compact["agent_summary"]["unresolved_keys"], ["unresolved"])
+            self.assertEqual(compact["agent_summary"]["high_risk_warning_keys"], [])
+            self.assertEqual(compact["agent_summary"]["attention_keys"], ["unresolved", "supplied", "partial"])
             self.assertEqual(
                 result["warning_details_by_key"]["partial"][0]["code"],
                 "zotero_translation_server_not_configured",
@@ -1077,7 +1089,10 @@ class CliTest(unittest.TestCase):
             references_bib = bibtex.read_text(encoding="utf-8")
 
             self.assertEqual(result["high_risk_review_keys"], ["wrong-doi"])
-            self.assertEqual(compact["high_risk_review_keys"], ["wrong-doi"])
+            self.assertEqual(result["high_risk_warning_keys"], ["wrong-doi"])
+            self.assertEqual(compact["agent_summary"]["high_risk_warning_keys"], ["wrong-doi"])
+            self.assertEqual(compact["agent_summary"]["attention_keys"], ["wrong-doi", "routine"])
+            self.assertNotIn("high_risk_review_keys", compact["agent_summary"])
             self.assertLess(cleaned.index("**wrong-doi:**"), cleaned.index("**routine:**"))
             self.assertIn("High-risk review: warnings", cleaned)
             self.assertIn("High-risk warning `metadata_conflict`", cleaned)
@@ -1113,6 +1128,13 @@ class CliTest(unittest.TestCase):
             self.assertEqual(summary["status"], "needs_review")
             compact = compact_bibliography_summary(result, None)
             self.assertEqual(compact["bibtex_quality"]["status"], "needs_review")
+            self.assertEqual(compact["bibtex_quality"]["finding_count"], 6)
+            self.assertEqual(compact["bibtex_quality"]["affected_key_count"], 4)
+            self.assertNotIn("findings", compact["bibtex_quality"])
+            self.assertNotIn("findings_by_key", compact["bibtex_quality"])
+            self.assertNotIn("affected_keys", compact["bibtex_quality"])
+            self.assertEqual(compact["agent_summary"]["bibtex_quality_keys"], ["broken", "first", "mojibake", "second"])
+            self.assertEqual(compact["agent_summary"]["attention_keys"], ["broken", "first", "mojibake", "second"])
             self.assertNotIn("results", compact)
             self.assertIn("first", summary["findings_by_key"])
             self.assertIn("second", summary["findings_by_key"])
