@@ -78,7 +78,7 @@ For `resolve`, also use:
 - `csl_json`
 - `bibtex`
 
-For bibliography artifacts, use `bibliography` with the same structured JSON/JSONL input accepted by `batch`. The command writes cleaned markdown, BibTeX, and a full JSON report, defaulting to `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json`, then prints a compact summary. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON report for review. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
+For bibliography artifacts, use `bibliography` with the same structured JSON/JSONL input accepted by `batch`. The command writes cleaned markdown, BibTeX, and a full JSON report, defaulting to `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json`, then prints a compact summary. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON report for review. Weak resolved BibTeX entries include concise `% Yada review` comments above the entry. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
 
 ## Runtime
 
