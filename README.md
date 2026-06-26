@@ -61,7 +61,7 @@ yada resolve --url "https://example.org/paper.pdf" --title "Exact paper title fr
 yada cite --doi "10.1364/oe.442532" --bibtex-only --key swagel2021linear
 yada batch sources.json
 yada batch sources.json --output yada_results.json
-yada bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib
+yada bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib --report-output REFERENCES_REPORT.json
 yada doctor
 yada setup
 ```
@@ -119,13 +119,13 @@ Batch output includes `resolution_quality_counts`, `needs_review`, and `warnings
 
 ## Bibliography workflow
 
-Use `yada bibliography` to build cleaned bibliography artifacts from a structured source list. The command reuses batch resolution, then writes cleaned markdown and BibTeX files while still printing a structured JSON result.
+Use `yada bibliography` to build cleaned bibliography artifacts from a structured source list. The command reuses batch resolution, writes cleaned markdown, BibTeX, and a full JSON report, then prints only a compact summary to stdout.
 
 ```powershell
-yada bibliography agent_testing\yada_sources.json --markdown-output agent_testing\REFERENCES_CLEANED.md --bibtex-output agent_testing\REFERENCES.bib
+yada bibliography agent_testing\yada_sources.json --markdown-output agent_testing\REFERENCES_CLEANED.md --bibtex-output agent_testing\REFERENCES.bib --report-output agent_testing\REFERENCES_REPORT.json
 ```
 
-Input must be JSON or JSONL. Entries use the same fields as `yada batch`, plus optional `section` and `summary` fields for cleaned markdown output. Default output paths are `INPUT_STEM_CLEANED.md` and `INPUT_STEM.bib`. The BibTeX file includes resolved entries only; unresolved or invalid entries stay visible in the cleaned markdown and JSON result.
+Input must be JSON or JSONL. Entries use the same fields as `yada batch`, plus optional `section` and `summary` fields for cleaned markdown output. Default output paths are `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json`. The BibTeX file includes resolved entries only; unresolved or invalid entries stay visible in the cleaned markdown and JSON report. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
 
 ## Direct Venue Support
 

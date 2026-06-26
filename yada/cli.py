@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import shutil
 import urllib.error
@@ -71,7 +72,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "bibliography":
-        from .bibliography import build_bibliography, default_bibliography_outputs, load_bibliography_entries
+        from .bibliography import (
+            build_bibliography,
+            compact_bibliography_summary,
+            default_bibliography_outputs,
+            default_bibliography_report_output,
+            load_bibliography_entries,
+            write_bibliography_report,
+        )
 
         input_path = Path(args.input)
         try:
@@ -79,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             parser.error(str(exc))
         default_markdown, default_bibtex = default_bibliography_outputs(input_path)
+        report_output = Path(args.report_output) if args.report_output else default_bibliography_report_output(input_path)
         result = build_bibliography(
             entries,
             resolver=resolver,
@@ -86,8 +95,11 @@ def main(argv: list[str] | None = None) -> int:
             source_path=input_path,
             markdown_output=Path(args.markdown_output) if args.markdown_output else default_markdown,
             bibtex_output=Path(args.bibtex_output) if args.bibtex_output else default_bibtex,
+            report_output=report_output,
+            translation_server_url=args.translation_server_url,
         )
-        print_json(result)
+        write_bibliography_report(report_output, result)
+        print_json(compact_bibliography_summary(result, report_output))
         return 0
 
     if args.command == "check":
@@ -148,6 +160,7 @@ def build_parser() -> argparse.ArgumentParser:
     bibliography.add_argument("--style", default="apa", help="CSL style name, such as apa or chicago-note-bibliography.")
     bibliography.add_argument("--markdown-output", help="Cleaned markdown path. Defaults to INPUT_STEM_CLEANED.md.")
     bibliography.add_argument("--bibtex-output", help="BibTeX path. Defaults to INPUT_STEM.bib.")
+    bibliography.add_argument("--report-output", help="Full JSON report path. Defaults to INPUT_STEM_REPORT.json.")
 
     check = subparsers.add_parser("check", help="Find structured citation placeholders in a draft.")
     check.add_argument("draft", help="Markdown or text file to scan.")
@@ -264,6 +277,7 @@ def resolve_batch(entries: list[dict], *, resolver, style: str, source_path: Pat
 def add_batch_review_summary(payload: dict) -> None:
     needs_review = []
     warnings_by_key = {}
+    fallback_warnings_by_key = {}
     quality_counts: dict[str, int] = {}
     for result in payload["results"]:
         quality = resolution_quality(result)
@@ -284,9 +298,12 @@ def add_batch_review_summary(payload: dict) -> None:
             )
         if result.get("warnings"):
             warnings_by_key[result_identifier(result)] = result["warnings"]
+        if result.get("fallback_warnings"):
+            fallback_warnings_by_key[result_identifier(result)] = result["fallback_warnings"]
     payload["resolution_quality_counts"] = quality_counts
     payload["needs_review"] = needs_review
     payload["warnings_by_key"] = warnings_by_key
+    payload["fallback_warnings_by_key"] = fallback_warnings_by_key
 
 
 def resolution_quality(result: dict) -> str | None:
@@ -336,6 +353,7 @@ def compact_batch_summary(result: dict, output: str) -> dict:
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "needs_review": result.get("needs_review", []),
         "warnings_by_key": result.get("warnings_by_key", {}),
+        "fallback_warnings_by_key": result.get("fallback_warnings_by_key", {}),
     }
 
 
@@ -551,10 +569,23 @@ def write_json(path: Path, payload: dict) -> None:
 def apply_key_override(result: dict, key: str) -> None:
     old_key = result.get("citation_key")
     result["citation_key"] = key
-    if isinstance(result.get("csl_json"), dict):
-        result["csl_json"]["id"] = key
-    if old_key and result.get("bibtex"):
-        result["bibtex"] = result["bibtex"].replace(f"{{{old_key},", f"{{{key},", 1)
+    csl_json = result.get("csl_json")
+    if isinstance(csl_json, dict):
+        csl_json["id"] = key
+    elif isinstance(csl_json, list):
+        for item in csl_json:
+            if isinstance(item, dict):
+                item["id"] = key
+    if result.get("bibtex"):
+        result["bibtex"] = replace_bibtex_key(str(result["bibtex"]), key, old_key=old_key)
+
+
+def replace_bibtex_key(bibtex: str, key: str, *, old_key: object = None) -> str:
+    if old_key:
+        replaced = bibtex.replace(f"{{{old_key},", f"{{{key},", 1)
+        if replaced != bibtex:
+            return replaced
+    return re.sub(r"(@\w+\s*\{\s*)[^,\s]+(\s*,)", lambda match: f"{match.group(1)}{key}{match.group(2)}", bibtex, count=1)
 
 
 if __name__ == "__main__":

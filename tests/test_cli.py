@@ -2,11 +2,13 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from yada.cli import check_draft, main
+from yada.bibliography import build_bibliography
+from yada.cli import add_batch_review_summary, check_draft, compact_batch_summary, main
 
 
 class CliTest(unittest.TestCase):
@@ -27,6 +29,17 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('"resolved_by": null', output.getvalue())
         self.assertIn('"message": null', output.getvalue())
+
+    def test_cli_resolve_key_overrides_provider_keys(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(["--demo", "resolve", "--doi", "10.1103/physrevlett.24.156", "--key", "callerKey"])
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["citation_key"], "callerKey")
+        self.assertEqual(payload["csl_json"]["id"], "callerKey")
+        self.assertIn("@article{callerKey", payload["bibtex"])
 
     def test_check_draft(self):
         draft = Path(__file__).with_name("_draft_fixture.md")
@@ -73,6 +86,8 @@ class CliTest(unittest.TestCase):
         self.assertEqual(payload["status_counts"], {"resolved": 1, "unresolved": 1, "invalid": 1})
         self.assertEqual(payload["results"][0]["key"], "ashkin1970")
         self.assertEqual(payload["results"][0]["citation_key"], "ashkin1970")
+        self.assertEqual(payload["results"][0]["csl_json"]["id"], "ashkin1970")
+        self.assertIn("@article{ashkin1970", payload["results"][0]["bibtex"])
         self.assertEqual(payload["results"][1]["status"], "unresolved")
         self.assertEqual(payload["results"][2]["status"], "invalid")
 
@@ -142,10 +157,68 @@ class CliTest(unittest.TestCase):
         self.assertIn("needs_review", full)
         self.assertEqual(full["needs_review"][0]["reasons"], ["unresolved"])
 
+    def test_batch_summary_separates_fallback_warnings_by_key(self):
+        payload = {
+            "results": [
+                {
+                    "index": 0,
+                    "key": "clean",
+                    "status": "resolved",
+                    "metadata_provider": "Crossref",
+                    "authors": ["Ada Lovelace"],
+                    "year": "2024",
+                    "fallback_warnings": ["Translation server returned no translated items."],
+                },
+                {
+                    "index": 1,
+                    "key": "warning",
+                    "status": "resolved",
+                    "metadata_provider": "Web page metadata",
+                    "authors": ["Grace Hopper"],
+                    "year": "2023",
+                    "warnings": ["Translation server returned no translated items."],
+                },
+            ]
+        }
+
+        add_batch_review_summary(payload)
+        compact = compact_batch_summary(
+            {
+                **payload,
+                "status": "completed",
+                "count": 2,
+                "status_counts": {"resolved": 2},
+            },
+            "out.json",
+        )
+
+        self.assertEqual(
+            payload["warnings_by_key"],
+            {"warning": ["Translation server returned no translated items."]},
+        )
+        self.assertEqual(
+            payload["fallback_warnings_by_key"],
+            {"clean": ["Translation server returned no translated items."]},
+        )
+        self.assertEqual(
+            payload["needs_review"],
+            [
+                {
+                    "key": "warning",
+                    "index": 1,
+                    "status": "resolved",
+                    "resolution_quality": "resolved_partial",
+                    "reasons": ["warnings"],
+                }
+            ],
+        )
+        self.assertEqual(compact["fallback_warnings_by_key"], payload["fallback_warnings_by_key"])
+
     def test_bibliography_writes_markdown_and_bibtex_from_json_sources(self):
         source = Path(__file__).with_name("_bibliography_sources.json")
         markdown = Path(__file__).with_name("_bibliography_cleaned.md")
         bibtex = Path(__file__).with_name("_bibliography.bib")
+        report = Path(__file__).with_name("_bibliography_sources_REPORT.json")
         source.write_text(
             json.dumps(
                 {
@@ -176,13 +249,155 @@ class CliTest(unittest.TestCase):
                     ]
                 )
             payload = json.loads(output.getvalue())
+            full_report = json.loads(report.read_text(encoding="utf-8"))
             self.assertEqual(code, 0)
             self.assertEqual(payload["status_counts"], {"resolved": 1})
+            self.assertEqual(payload["report_output"], str(report))
+            self.assertNotIn("results", payload)
+            self.assertEqual(full_report["status_counts"], {"resolved": 1})
+            self.assertIn("results", full_report)
+            self.assertEqual(full_report["results"][0]["citation_key"], "ashkin1970")
+            self.assertEqual(full_report["results"][0]["csl_json"]["id"], "ashkin1970")
+            self.assertIn("@article{ashkin1970", full_report["results"][0]["bibtex"])
+            expected_rerun = shlex.join(
+                [
+                    "yada",
+                    "bibliography",
+                    str(source),
+                    "--style",
+                    "apa",
+                    "--markdown-output",
+                    str(markdown),
+                    "--bibtex-output",
+                    str(bibtex),
+                    "--report-output",
+                    str(report),
+                ]
+            )
+            self.assertEqual(payload["rerun_command"], expected_rerun)
+            self.assertEqual(full_report["rerun_command"], expected_rerun)
             self.assertIn("ashkin1970", markdown.read_text(encoding="utf-8"))
             self.assertIn("Optical trapping", markdown.read_text(encoding="utf-8"))
             self.assertIn("@article{ashkin1970", bibtex.read_text(encoding="utf-8"))
         finally:
-            for path in (source, markdown, bibtex):
+            for path in (source, markdown, bibtex, report):
+                if path.exists():
+                    os.remove(path)
+
+    def test_bibliography_rerun_command_includes_translation_server_url(self):
+        source = Path(__file__).with_name("_bibliography rerun sources.json")
+        markdown = Path(__file__).with_name("_bibliography rerun cleaned.md")
+        bibtex = Path(__file__).with_name("_bibliography rerun.bib")
+        report = Path(__file__).with_name("_bibliography rerun report.json")
+        translation_server_url = "http://127.0.0.1:1969/?token=a;b"
+        source.write_text("[]", encoding="utf-8")
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(
+                    [
+                        "--demo",
+                        "bibliography",
+                        str(source),
+                        "--markdown-output",
+                        str(markdown),
+                        "--bibtex-output",
+                        str(bibtex),
+                        "--report-output",
+                        str(report),
+                        "--translation-server-url",
+                        translation_server_url,
+                    ]
+                )
+            payload = json.loads(output.getvalue())
+            full_report = json.loads(report.read_text(encoding="utf-8"))
+            expected_rerun = shlex.join(
+                [
+                    "yada",
+                    "bibliography",
+                    str(source),
+                    "--style",
+                    "apa",
+                    "--markdown-output",
+                    str(markdown),
+                    "--bibtex-output",
+                    str(bibtex),
+                    "--report-output",
+                    str(report),
+                    "--translation-server-url",
+                    translation_server_url,
+                ]
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(payload["rerun_command"], expected_rerun)
+            self.assertEqual(full_report["rerun_command"], expected_rerun)
+        finally:
+            for path in (source, markdown, bibtex, report):
+                if path.exists():
+                    os.remove(path)
+
+    def test_bibliography_explicit_report_output_and_markdown_needs_review(self):
+        cli_source = Path(__file__).with_name("_bibliography_explicit_sources.json")
+        cli_markdown = Path(__file__).with_name("_bibliography_explicit_cleaned.md")
+        cli_bibtex = Path(__file__).with_name("_bibliography_explicit.bib")
+        cli_report = Path(__file__).with_name("_bibliography_explicit_report.json")
+        cli_source.write_text(json.dumps({"items": [{"key": "ashkin1970", "doi": "10.1103/physrevlett.24.156"}]}), encoding="utf-8")
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(
+                    [
+                        "--demo",
+                        "bibliography",
+                        str(cli_source),
+                        "--markdown-output",
+                        str(cli_markdown),
+                        "--bibtex-output",
+                        str(cli_bibtex),
+                        "--report-output",
+                        str(cli_report),
+                    ]
+                )
+            summary = json.loads(output.getvalue())
+            self.assertEqual(code, 0)
+            self.assertEqual(summary["report_output"], str(cli_report))
+            self.assertTrue(cli_report.exists())
+            self.assertIn("results", json.loads(cli_report.read_text(encoding="utf-8")))
+        finally:
+            for path in (cli_source, cli_markdown, cli_bibtex, cli_report):
+                if path.exists():
+                    os.remove(path)
+
+        source = Path(__file__).with_name("_bibliography_review_sources.json")
+        markdown = Path(__file__).with_name("_bibliography_review_cleaned.md")
+        bibtex = Path(__file__).with_name("_bibliography_review.bib")
+        report = Path(__file__).with_name("_bibliography_review_report.json")
+        source.write_text("[]", encoding="utf-8")
+        entries = [
+            {"key": "supplied", "title": "Supplied Source"},
+            {"key": "partial", "title": "Partial Source"},
+            {"key": "unresolved", "title": "Unresolved Source"},
+        ]
+        try:
+            result = build_bibliography(
+                entries,
+                resolver=ReviewResolver(),
+                style="apa",
+                source_path=source,
+                markdown_output=markdown,
+                bibtex_output=bibtex,
+            )
+            report.write_text(json.dumps(result, indent=2), encoding="utf-8")
+            cleaned = markdown.read_text(encoding="utf-8")
+            self.assertLess(cleaned.index("## Needs Review"), cleaned.index("### Supplied Source"))
+            self.assertIn("**supplied:** resolved from supplied metadata", cleaned)
+            self.assertIn("**partial:** missing author, missing year, warnings", cleaned)
+            self.assertIn("Warning: Zotero translation-server is not configured.", cleaned)
+            self.assertIn("**unresolved:** unresolved", cleaned)
+            self.assertEqual(result["resolution_quality_counts"]["resolved_supplied"], 1)
+            self.assertEqual(result["resolution_quality_counts"]["resolved_partial"], 1)
+        finally:
+            for path in (source, markdown, bibtex, report):
                 if path.exists():
                     os.remove(path)
 
@@ -245,6 +460,48 @@ class CliTest(unittest.TestCase):
         self.assertIn("explicit confirmation", payload["agent_action"])
         self.assertIn("temporary helper", payload["security"]["lifetime"])
         self.assertIn("untrusted", payload["security"]["output_handling"])
+
+
+class ReviewResolver:
+    mode = "review-test"
+
+    def resolve(self, source, *, style):
+        if source.title == "Supplied Source":
+            return {
+                "status": "resolved",
+                "mode": self.mode,
+                "style": style,
+                "metadata_provider": "Supplied metadata",
+                "input": {"title": source.title},
+                "citation_key": "supplied",
+                "title": source.title,
+                "authors": ["A. Author"],
+                "year": "2024",
+                "bibtex": "@misc{supplied,\n  title={Supplied Source}\n}",
+                "formatted_bibliography_entry": "Author, A. (2024). Supplied Source.",
+            }
+        if source.title == "Partial Source":
+            return {
+                "status": "resolved",
+                "mode": self.mode,
+                "style": style,
+                "metadata_provider": "Direct metadata",
+                "input": {"title": source.title},
+                "citation_key": "partial",
+                "title": source.title,
+                "authors": [],
+                "year": None,
+                "warnings": ["Zotero translation-server is not configured."],
+                "bibtex": "@misc{partial,\n  title={Partial Source}\n}",
+                "formatted_bibliography_entry": "Partial Source.",
+            }
+        return {
+            "status": "unresolved",
+            "mode": self.mode,
+            "style": style,
+            "input": {"title": source.title},
+            "message": "No reliable metadata found.",
+        }
 
 
 if __name__ == "__main__":

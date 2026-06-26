@@ -47,7 +47,7 @@ python scripts/yada_cite.py cite --url "https://example.org/page" --translation-
 python scripts/yada_cite.py resolve --title "Analysis of complex multidimensional optical spectra by linear prediction"
 python scripts/yada_cite.py batch sources.json
 python scripts/yada_cite.py batch sources.json --output yada_results.json
-python scripts/yada_cite.py bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib
+python scripts/yada_cite.py bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib --report-output REFERENCES_REPORT.json
 python scripts/yada_cite.py doctor
 python scripts/yada_cite.py setup
 ```
@@ -74,7 +74,7 @@ For `resolve`, also use:
 - `csl_json`
 - `bibtex`
 
-For bibliography artifacts, use `bibliography` with the same structured JSON/JSONL input accepted by `batch`. The command writes cleaned markdown and BibTeX files, defaulting to `INPUT_STEM_CLEANED.md` and `INPUT_STEM.bib`, and prints JSON with per-item statuses. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON for review.
+For bibliography artifacts, use `bibliography` with the same structured JSON/JSONL input accepted by `batch`. The command writes cleaned markdown, BibTeX, and a full JSON report, defaulting to `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json`, then prints a compact summary. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON report for review. The cleaned markdown starts with a Needs Review section for unresolved items, supplied or partial resolutions, missing author/year metadata, and warnings.
 
 ## Runtime
 
