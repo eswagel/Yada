@@ -341,7 +341,7 @@ class WebMetadataTest(unittest.TestCase):
         self.assertNotIn("mismatches", result["metadata_merge"])
         self.assertEqual(result["warning_details"][0]["code"], "supplied_metadata_field_fill")
 
-    def test_complete_public_metadata_reports_unused_supplied_fields_without_warning(self):
+    def test_complete_public_metadata_conflict_warns(self):
         resolver = WebMetadataResolver(use_cache=False)
         resolver._request_json_cached = lambda url: {
             "message": {
@@ -392,8 +392,37 @@ class WebMetadataTest(unittest.TestCase):
             [record["field"] for record in result["metadata_merge"]["mismatches"]],
             ["title", "authors", "year", "container"],
         )
-        self.assertNotIn("warnings", result)
-        self.assertEqual(result["resolution_quality"], "resolved_public")
+        self.assertEqual(result["warning_details"][0]["code"], "metadata_conflict")
+        self.assertIn("title, authors, year, container", result["warning_details"][0]["message"])
+        self.assertEqual(result["resolution_quality"], "resolved_partial")
+
+    def test_doi_metadata_conflict_warns_for_wrong_identifier(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_json_cached = lambda url: {
+            "message": {
+                "DOI": "10.0000/wrong",
+                "type": "journal-article",
+                "title": ["Completely Different Public Record"],
+                "author": [{"given": "Public", "family": "Author"}],
+                "issued": {"date-parts": [[2024]]},
+                "container-title": ["Public Journal"],
+            }
+        }
+
+        result = resolver.resolve(
+            SourceInput(
+                doi="10.0000/wrong",
+                title="Attention Is All You Need",
+                authors=("Ashish Vaswani",),
+                year="2017",
+                container="NeurIPS",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["metadata_provider"], "Crossref")
+        self.assertEqual(result["warning_details"][0]["code"], "metadata_conflict")
+        self.assertEqual(result["mismatched_supplied_fields"], ["title", "authors", "year", "container"])
 
     def test_pdf_response_is_structured_unresolved(self):
         with patch.object(
@@ -588,6 +617,69 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(result["metadata_provider"], "Supplied metadata")
         self.assertEqual(result["formatted_citation"], "(Kahana & Adler, 2002)")
         self.assertEqual(result["warning_details"][0]["code"], "file_download_url_not_canonical")
+
+    def test_bad_doi_supplied_fallback_carries_identifier_warning(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_json_cached = lambda url: (_ for _ in ()).throw(WebMetadataError("Crossref 404"))
+
+        result = resolver.resolve(
+            SourceInput(
+                doi="10.0000/bad",
+                title="Known Supplied Paper",
+                authors=("Ada Lovelace",),
+                year="1843",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["metadata_provider"], "Supplied metadata")
+        self.assertEqual(result["warning_details"][0]["code"], "identifier_lookup_failed")
+        self.assertIn("DOI metadata lookup failed", result["warning_details"][0]["message"])
+
+    def test_bad_arxiv_supplied_fallback_carries_identifier_warning(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_text_cached = lambda url: "<feed><entry /></feed>"
+
+        result = resolver.resolve(
+            SourceInput(
+                arxiv="not-an-arxiv-id",
+                title="Known Supplied Preprint",
+                authors=("Grace Hopper",),
+                year="1952",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["metadata_provider"], "Supplied metadata")
+        self.assertEqual(result["warning_details"][0]["code"], "identifier_lookup_failed")
+        self.assertIn("arXiv metadata lookup failed", result["warning_details"][0]["message"])
+
+    def test_generic_openreview_page_is_unresolved_with_warning(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_text_cached = lambda url: "<html><title>OpenReview</title></html>"
+
+        result = resolver.resolve(SourceInput(url="https://openreview.net/group?id=ICLR.cc/2026/Conference"))
+
+        self.assertEqual(result["status"], "unresolved")
+        self.assertEqual(result["warning_details"][0]["code"], "non_record_platform_page")
+        self.assertIn("does not identify a concrete", result["warning_details"][0]["message"])
+
+    def test_generic_platform_page_with_supplied_metadata_is_high_risk(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_text_cached = lambda url: "<html><title>GitHub</title></html>"
+
+        result = resolver.resolve(
+            SourceInput(
+                url="https://github.com/",
+                title="Supplied Software Record",
+                authors=("Ada Lovelace",),
+                year="1843",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["metadata_provider"], "Supplied metadata")
+        self.assertEqual(result["warning_details"][0]["code"], "non_record_platform_page")
 
     def test_file_download_warning_is_fallback_when_crossref_metadata_is_complete(self):
         class FailingTranslationClient:
