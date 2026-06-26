@@ -1,13 +1,13 @@
 # Yada Yada
 
-Yada Yada is a small citation plumbing layer for AI agents. The point is to stop agents from hand-writing citations when standard metadata services and Zotero can resolve, store, and format the source correctly.
+Yada Yada is a small citation plumbing layer for AI agents. The point is to stop agents from hand-writing citations when public metadata services can resolve and format source details.
 
-This prototype provides a `yada` CLI with an automatic resolver chain:
+The current prototype provides:
 
-- `--demo`: fully offline fixtures, useful for testing agent workflows without touching a Zotero library.
-- default mode: use public web metadata first, then optionally use local Zotero if web resolution fails.
-- `--zotero-first`: try local Zotero before public web metadata.
-- `--local-only`: search only a running Zotero local API at `http://127.0.0.1:23119/api`.
+- a `yada` CLI for DOI, URL, arXiv ID, and title inputs
+- a bundled Codex skill for agent use via `$yada` or `@Yada`
+- structured JSON output with formatted citations, bibliography entries, CSL JSON, and BibTeX
+- conservative `unresolved` results when metadata cannot be matched confidently
 
 ## Install for local development
 
@@ -38,54 +38,45 @@ macOS/Linux:
 
 No runtime dependencies are required beyond Python 3.10+ for the current prototype.
 
-## Demo mode
-
-```powershell
-yada --demo resolve --doi "10.1103/physrevlett.24.156"
-yada --demo cite --url "https://www.zotero.org/support/quick_start_guide" --style apa
-yada --demo bib --items DEMO-DOI-ASHKIN-1970 DEMO-URL-ZOTERO-QUICKSTART --style apa
-```
-
-All commands return structured JSON. A successful `resolve` response includes stable item identity, metadata, CSL JSON, BibTeX, and a formatted bibliography entry.
-
 ## Codex skill
 
 For agent use, install the bundled skill instead of relying on a global CLI:
 
 ```powershell
-Copy-Item -Recurse -Force .\skills\yada "$env:USERPROFILE\.codex\skills\yada"
+New-Item -ItemType Junction -Path "$env:USERPROFILE\.codex\skills\yada" -Target "$PWD\skills\yada"
 ```
 
 Then ask Codex to cite with `$yada` or `@Yada`. The skill includes a self-contained citation script, so an agent can resolve DOI/URL citations without a global `yada` command.
 
-## Automatic mode
-
-Run:
+## Commands
 
 ```powershell
-yada resolve --doi "10.1103/physrevlett.24.156" --style apa
-yada resolve --url "https://opg.optica.org/oe/fulltext.cfm?uri=oe-29-23-37525" --style apa
-yada bib --items ABCD1234 EFGH5678 --style chicago-note-bibliography
+yada resolve --doi "10.1364/oe.442532"
+yada cite --url "https://opg.optica.org/oe/fulltext.cfm?uri=oe-29-23-37525"
+yada cite --arxiv "2107.10724"
+yada resolve --title "Analysis of complex multidimensional optical spectra by linear prediction"
+yada cite --doi "10.1364/oe.442532" --bibtex-only --key swagel2021linear
 ```
 
-Yada Yada starts with public web metadata because most agent-discovered sources are online. DOI inputs and many publisher URLs are resolved through Crossref. Web responses include `metadata_provider` and a message saying whether the item is stored in Zotero.
+Useful flags:
 
-If web metadata cannot resolve a source, Yada Yada can still use Zotero as an optional fallback. It searches the local library for an existing item by DOI, URL, item key, title, or arXiv ID. If the local API is unreachable, it tries to launch Zotero from `ZOTERO_PATH`, `PATH`, or common Windows install locations, then retries.
+- `--bibtex-only`: print only the BibTeX entry.
+- `--key`: override the generated citation key.
+- `--no-cache`: skip metadata cache reads and writes.
+- `--cache-dir`: choose a specific metadata cache directory.
 
-Use Zotero-first or Zotero-only mode when you want strict library behavior:
+The default cache lives outside the working repository:
+
+- Windows: `%LOCALAPPDATA%\YadaYada\cache`
+- macOS/Linux: `$XDG_CACHE_HOME/yada-yada` or `~/.cache/yada-yada`
+
+## Demo mode
 
 ```powershell
-yada --zotero-first resolve --url "https://www.zotero.org/support/quick_start_guide" --style apa
-yada --local-only resolve --url "https://www.zotero.org/support/quick_start_guide" --style apa
+yada --demo resolve --doi "10.1103/physrevlett.24.156"
 ```
 
-If no local Zotero item is found, Yada Yada returns an explicit `unresolved` response rather than guessing. You can opt into a low-confidence placeholder item:
-
-```powershell
-yada resolve --doi "10.1103/physrevlett.24.156" --create-minimal
-```
-
-Use `--create-minimal` carefully. It creates a Zotero item with only the supplied DOI or URL and a placeholder title, so it is useful for preserving a handle but not for final bibliography quality.
+Demo mode uses offline fixtures. Live citation work should use normal mode.
 
 ## Draft placeholder check
 
@@ -101,7 +92,7 @@ Placeholder form:
 [[cite:doi=10.1103/physrevlett.24.156]]
 ```
 
-The current command only reports placeholders. Replacement is intentionally left for the next iteration once citation-handle conventions are settled.
+The current command only reports placeholders. Replacement is intentionally left for a later iteration.
 
 ## Agent contract
 
@@ -109,42 +100,38 @@ Agents should call Yada Yada instead of formatting citations themselves.
 
 Preferred flow:
 
-1. Pass the strongest identifier available: DOI, ISBN, PMID, arXiv ID, canonical URL, or Zotero item key.
+1. Pass the strongest identifier available: DOI, arXiv ID, canonical URL, or exact title.
 2. Treat `status: resolved` as usable citation data.
-3. Treat `status: ambiguous` as a required user or caller choice.
-4. Treat `status: unresolved` as a stop condition. Do not invent missing fields.
-5. Preserve `zotero_item_id` or `citation_key` in drafts so future calls refer to the same source.
+3. Treat `status: unresolved` as a stop condition. Do not invent missing fields.
+4. Preserve `citation_key`, DOI, arXiv ID, or URL in drafts so future calls refer to the same source.
 
 Example response shape:
 
 ```json
 {
   "status": "resolved",
-  "mode": "auto",
+  "mode": "web-metadata",
   "style": "apa",
-  "created": false,
-  "resolved_by": "web-metadata",
   "metadata_provider": "Crossref",
   "input": {
-    "doi": "10.1103/physrevlett.24.156"
+    "doi": "10.1364/oe.442532"
   },
-  "zotero_item_id": null,
-  "citation_key": "AshkinAcceleration1970",
-  "title": "Acceleration and Trapping of Particles by Radiation Pressure",
-  "authors": ["Arthur Ashkin"],
-  "year": "1970",
-  "doi": "10.1103/physrevlett.24.156",
-  "url": "https://doi.org/10.1103/physrevlett.24.156",
+  "citation_key": "SwagelAnalysis2021",
+  "title": "Analysis of complex multidimensional optical spectra by linear prediction",
+  "authors": ["E. Swagel", "J. Paul"],
+  "year": "2021",
+  "doi": "10.1364/oe.442532",
+  "url": "https://doi.org/10.1364/oe.442532",
   "csl_json": {},
   "bibtex": "...",
-  "formatted_citation": null,
+  "formatted_citation": "(Swagel et al., 2021)",
   "formatted_bibliography_entry": "..."
 }
 ```
 
 ## Current limitations
 
-- The local adapter does not yet drive Zotero's browser translators to import metadata from arbitrary URLs.
-- Inline citation formatting is not implemented for local mode; formatted bibliography entries are delegated to Zotero.
-- Web fallback currently focuses on DOI/Crossref metadata. arXiv, ISBN, and PMID are accepted at the interface level but not yet deeply resolved.
-- Duplicate detection is conservative and limited to exact DOI, URL, or title matches returned by Zotero search.
+- Crossref is the main DOI/publisher metadata source.
+- arXiv is handled directly, but other preprint repositories are still being added.
+- Title lookup is intentionally conservative and may return `unresolved` rather than a weak match.
+- Bibliography replacement inside drafts is not implemented yet.

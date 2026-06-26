@@ -3,10 +3,12 @@ from __future__ import annotations
 import html
 import hashlib
 import json
+import os
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +18,9 @@ from .models import ResolvedItem, SourceInput, resolved_response, unresolved_res
 class WebMetadataResolver:
     mode = "web-metadata"
 
-    def __init__(self, cache_dir: str | Path = ".yada-cache"):
-        self.cache_dir = Path(cache_dir)
+    def __init__(self, cache_dir: str | Path | None = None, use_cache: bool = True):
+        self.cache_dir = Path(cache_dir) if cache_dir else _default_cache_dir()
+        self.use_cache = use_cache
 
     def resolve(self, source: SourceInput, *, style: str = "apa", create_minimal: bool = False) -> dict:
         del create_minimal
@@ -27,12 +30,10 @@ class WebMetadataResolver:
             return unresolved_response(source, mode=self.mode, message=str(exc))
 
         result = resolved_response(source, item, mode=self.mode, style=style)
-        result["metadata_provider"] = "Crossref"
+        result["resolved_by"] = "web-metadata"
+        result["metadata_provider"] = item.raw.get("metadata_provider", "Crossref")
         result["zotero_item_id"] = None
-        result["message"] = (
-            "Resolved from public metadata, not a Zotero library item. "
-            "Use local Zotero for final source-of-truth storage."
-        )
+        result["message"] = "Resolved from public metadata. Verify against publisher metadata for final manuscripts."
         return result
 
     def bibliography(self, item_keys: list[str], *, style: str = "apa") -> dict:
@@ -48,9 +49,23 @@ class WebMetadataResolver:
 
     def _resolve_item(self, source: SourceInput) -> ResolvedItem:
         if source.doi:
+            if _is_biorxiv_doi(source.doi):
+                return self._biorxiv_or_medrxiv_work(source.doi)
             return self._crossref_work(source.doi)
 
+        if source.arxiv:
+            return self._arxiv_work(source.arxiv)
+
         if source.url:
+            arxiv_id = _arxiv_id_from_text(source.url)
+            if arxiv_id:
+                return self._arxiv_work(arxiv_id)
+
+            bio_server = _server_from_doi_or_url(source.url)
+            bio_doi = _biorxiv_doi_from_text(source.url)
+            if bio_server and bio_doi:
+                return self._biorxiv_work(bio_doi, bio_server)
+
             query = _bibliographic_query_from_url(source.url)
             if query:
                 try:
@@ -65,12 +80,9 @@ class WebMetadataResolver:
             raise WebMetadataError("Could not extract a DOI or searchable bibliographic token from the URL.")
 
         if source.title:
-            return self._crossref_query(source.title)
+            return self._crossref_query(source.title, expected_title=source.title)
 
-        if source.arxiv:
-            raise WebMetadataError("arXiv web fallback is not implemented yet.")
-
-        raise WebMetadataError("Web fallback requires a DOI, URL, or title.")
+        raise WebMetadataError("Web fallback requires a DOI, URL, arXiv ID, or title.")
 
     def _doi_from_url(self, url: str) -> str | None:
         parsed = urllib.parse.urlsplit(url)
@@ -98,23 +110,64 @@ class WebMetadataResolver:
         data = self._request_json_cached(f"https://api.crossref.org/works/{encoded}")
         return _item_from_crossref(data["message"])
 
-    def _crossref_query(self, query: str) -> ResolvedItem:
+    def _crossref_query(self, query: str, expected_title: str | None = None) -> ResolvedItem:
         params = urllib.parse.urlencode({"rows": "1", "query.bibliographic": query})
         data = self._request_json_cached(f"https://api.crossref.org/works?{params}")
         items = data.get("message", {}).get("items", [])
         if not items:
             raise WebMetadataError(f"Crossref found no works for query: {query}")
-        return _item_from_crossref(items[0])
+        item = _item_from_crossref(items[0])
+        if expected_title:
+            score = _title_similarity(expected_title, item.title or "")
+            item.raw["yada_title_similarity"] = score
+            if score < 0.72:
+                raise WebMetadataError(
+                    f"Crossref candidate title did not match strongly enough ({score:.2f})."
+                )
+        return item
+
+    def _arxiv_work(self, arxiv_id: str) -> ResolvedItem:
+        clean_id = _clean_arxiv_id(arxiv_id)
+        if not clean_id:
+            raise WebMetadataError(f"Invalid arXiv identifier: {arxiv_id}")
+        url = f"https://export.arxiv.org/api/query?{urllib.parse.urlencode({'id_list': clean_id})}"
+        data = self._request_text_cached(url)
+        return _item_from_arxiv(data, clean_id)
+
+    def _biorxiv_work(self, doi: str, server: str) -> ResolvedItem:
+        clean_doi = _clean_doi(doi)
+        encoded = urllib.parse.quote(clean_doi, safe="/")
+        url = f"https://api.biorxiv.org/details/{server}/{encoded}/na/json"
+        data = self._request_json_cached(url)
+        rows = data.get("collection") or []
+        if not rows:
+            raise WebMetadataError(f"{server} found no entry for DOI {clean_doi}.")
+        return _item_from_biorxiv(rows[-1], server)
+
+    def _biorxiv_or_medrxiv_work(self, doi: str) -> ResolvedItem:
+        errors = []
+        for server in ("biorxiv", "medrxiv"):
+            try:
+                return self._biorxiv_work(doi, server)
+            except WebMetadataError as exc:
+                errors.append(str(exc))
+        raise WebMetadataError("; ".join(errors))
 
     def _request_json_cached(self, url: str) -> dict[str, Any]:
+        return json.loads(self._request_text_cached(url))
+
+    def _request_text_cached(self, url: str) -> str:
+        if not self.use_cache:
+            return _request_text(url)
+
         cache_path = self.cache_dir / f"{hashlib.sha256(url.encode('utf-8')).hexdigest()}.json"
         if cache_path.exists():
-            return json.loads(cache_path.read_text(encoding="utf-8"))
+            return cache_path.read_text(encoding="utf-8")
 
-        data = _request_json(url)
+        text = _request_text(url)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        return data
+        cache_path.write_text(text, encoding="utf-8")
+        return text
 
 
 class WebMetadataError(RuntimeError):
@@ -159,6 +212,85 @@ def _item_from_crossref(work: dict[str, Any]) -> ResolvedItem:
     item.formatted_citation = _formatted_citation(authors, year)
     item.formatted_bibliography_entry = _formatted_bibliography(work, authors, year)
     item.bibtex = _bibtex(work, citation_key)
+    item.raw["metadata_provider"] = "Crossref"
+    return item
+
+
+def _item_from_arxiv(feed_xml: str, arxiv_id: str) -> ResolvedItem:
+    ns = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
+    root = ET.fromstring(feed_xml)
+    entry = root.find("atom:entry", ns)
+    if entry is None:
+        raise WebMetadataError(f"arXiv found no entry for {arxiv_id}.")
+    title = _xml_text(entry.find("atom:title", ns))
+    authors = [_xml_text(author.find("atom:name", ns)) for author in entry.findall("atom:author", ns)]
+    authors = [author for author in authors if author]
+    published = _xml_text(entry.find("atom:published", ns))
+    year = published[:4] if re.match(r"^\d{4}", published) else None
+    doi = _xml_text(entry.find("arxiv:doi", ns)) or None
+    url = f"https://arxiv.org/abs/{arxiv_id}"
+    citation_key = _citation_key(authors, title, year)
+    work = {
+        "title": [title],
+        "author": [_name_to_crossref_author(author) for author in authors],
+        "published-online": {"date-parts": [[year]]} if year else {},
+        "container-title": ["arXiv"],
+        "DOI": doi or "",
+        "URL": url,
+        "type": "posted-content",
+        "archivePrefix": "arXiv",
+        "eprint": arxiv_id,
+    }
+    item = ResolvedItem(
+        zotero_item_id=None,
+        citation_key=citation_key,
+        title=title,
+        authors=authors,
+        year=year,
+        doi=doi,
+        url=url,
+        csl_json=_crossref_to_csl(work, citation_key),
+        raw=work,
+    )
+    item.formatted_citation = _formatted_citation(authors, year)
+    item.formatted_bibliography_entry = _formatted_bibliography(work, authors, year)
+    item.bibtex = _bibtex(work, citation_key)
+    item.raw["metadata_provider"] = "arXiv"
+    return item
+
+
+def _item_from_biorxiv(row: dict[str, Any], server: str) -> ResolvedItem:
+    doi = _clean_doi(row.get("doi", ""))
+    title = row.get("title") or "Untitled"
+    authors = _split_biorxiv_authors(row.get("authors", ""))
+    year = _year_from_date(row.get("date"))
+    url = f"https://doi.org/{doi}" if doi else None
+    citation_key = _citation_key(authors, title, year)
+    work = {
+        "title": [title],
+        "author": [_name_to_crossref_author(author) for author in authors],
+        "published-online": {"date-parts": [[year]]} if year else {},
+        "container-title": [server],
+        "DOI": doi,
+        "URL": url,
+        "type": "posted-content",
+        "archivePrefix": server,
+        "eprint": doi,
+    }
+    item = ResolvedItem(
+        zotero_item_id=None,
+        citation_key=citation_key,
+        title=title,
+        authors=authors,
+        year=year,
+        doi=doi,
+        url=url,
+        csl_json=_crossref_to_csl(work, citation_key),
+        raw={**row, "metadata_provider": server},
+    )
+    item.formatted_citation = _formatted_citation(authors, year)
+    item.formatted_bibliography_entry = _formatted_bibliography(work, authors, year)
+    item.bibtex = _bibtex(work, citation_key)
     return item
 
 
@@ -173,7 +305,7 @@ def _crossref_to_csl(work: dict[str, Any], citation_key: str) -> dict[str, Any]:
             for author in work.get("author", [])
             if author.get("family") or author.get("given")
         ],
-        "issued": {"date-parts": [[int(work_year)]]} if (work_year := _year_from_crossref(work)) else None,
+        "issued": {"date-parts": [[int(work_year)]]} if (work_year := _year_from_crossref(work)) and work_year.isdigit() else None,
         "container-title": _first(work.get("container-title")),
         "volume": work.get("volume"),
         "issue": work.get("issue"),
@@ -235,6 +367,8 @@ def _bibtex(work: dict[str, Any], citation_key: str) -> str:
         "pages": work.get("page"),
         "doi": _clean_doi(work.get("DOI", "")),
         "url": work.get("URL"),
+        "archivePrefix": work.get("archivePrefix"),
+        "eprint": work.get("eprint"),
     }
     lines = [f"@article{{{citation_key},"]
     for key, value in fields.items():
@@ -248,12 +382,11 @@ def _bibtex(work: dict[str, Any], citation_key: str) -> str:
 
 def _bibliographic_query_from_url(url: str) -> str | None:
     parsed = urllib.parse.urlsplit(url)
+    host = parsed.netloc.lower()
     query = urllib.parse.parse_qs(parsed.query)
-    for key in ("uri", "id", "article"):
-        if query.get(key):
-            return query[key][0]
-    path_bits = [bit for bit in parsed.path.split("/") if bit]
-    return path_bits[-1] if path_bits else None
+    if host.endswith("opg.optica.org") and query.get("uri"):
+        return query["uri"][0]
+    return None
 
 
 def _format_authors_apa(authors: list[str]) -> str:
@@ -300,7 +433,8 @@ def _year_from_crossref(work: dict[str, Any]) -> str | None:
     for key in ("published-print", "published-online", "published", "issued", "created"):
         parts = work.get(key, {}).get("date-parts")
         if parts and parts[0]:
-            return str(parts[0][0])
+            year = str(parts[0][0])
+            return year if re.match(r"^\d{4}$", year) else None
     return None
 
 
@@ -317,6 +451,92 @@ def _clean_doi(value: str) -> str:
     value = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", value, flags=re.IGNORECASE)
     value = re.sub(r"^doi:\s*", "", value, flags=re.IGNORECASE)
     return value.rstrip(".,;")
+
+
+def _biorxiv_doi_from_text(value: str) -> str | None:
+    match = re.search(r"10\.1101/\d{4}\.\d{2}\.\d{2}\.\d+(?:v\d+)?", value, re.IGNORECASE)
+    return _clean_doi(match.group(0)) if match else None
+
+
+def _is_biorxiv_doi(value: str) -> bool:
+    return _biorxiv_doi_from_text(value) is not None
+
+
+def _server_from_doi_or_url(value: str) -> str | None:
+    parsed = urllib.parse.urlsplit(value)
+    host = parsed.netloc.lower()
+    if "medrxiv.org" in host:
+        return "medrxiv"
+    if "biorxiv.org" in host:
+        return "biorxiv"
+    return None
+
+
+def _arxiv_id_from_text(value: str) -> str | None:
+    parsed = urllib.parse.urlsplit(value)
+    text = parsed.path if parsed.scheme and parsed.netloc else value
+    match = re.search(r"(?:arxiv:|/(?:abs|pdf)/)?(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?)", text, re.IGNORECASE)
+    return _clean_arxiv_id(match.group(1)) if match else None
+
+
+def _clean_arxiv_id(value: str) -> str:
+    value = value.strip()
+    value = re.sub(r"^arxiv:", "", value, flags=re.IGNORECASE)
+    value = re.sub(r"\.pdf$", "", value, flags=re.IGNORECASE)
+    return value
+
+
+def _title_similarity(expected: str, actual: str) -> float:
+    expected_tokens = set(_title_tokens(expected))
+    actual_tokens = set(_title_tokens(actual))
+    if not expected_tokens or not actual_tokens:
+        return 0.0
+    return len(expected_tokens & actual_tokens) / len(expected_tokens | actual_tokens)
+
+
+def _title_tokens(value: str) -> list[str]:
+    return [token for token in re.findall(r"[a-z0-9]+", value.lower()) if len(token) > 2]
+
+
+def _xml_text(element: ET.Element | None) -> str:
+    if element is None or element.text is None:
+        return ""
+    return re.sub(r"\s+", " ", element.text).strip()
+
+
+def _name_to_crossref_author(name: str) -> dict[str, str]:
+    parts = name.split()
+    if len(parts) <= 1:
+        return {"family": name}
+    return {"given": " ".join(parts[:-1]), "family": parts[-1]}
+
+
+def _split_biorxiv_authors(value: str) -> list[str]:
+    if not value:
+        return []
+    return [_normalize_author_name(author.strip()) for author in re.split(r";|\s+and\s+", value) if author.strip()]
+
+
+def _normalize_author_name(name: str) -> str:
+    if "," not in name:
+        return name
+    family, given = [part.strip() for part in name.split(",", 1)]
+    return f"{given} {family}".strip()
+
+
+def _year_from_date(value: str | None) -> str | None:
+    if not value:
+        return None
+    match = re.search(r"\b(\d{4})\b", value)
+    return match.group(1) if match else None
+
+
+def _default_cache_dir() -> Path:
+    if local_app_data := os.environ.get("LOCALAPPDATA"):
+        return Path(local_app_data) / "YadaYada" / "cache"
+    if xdg_cache := os.environ.get("XDG_CACHE_HOME"):
+        return Path(xdg_cache) / "yada-yada"
+    return Path.home() / ".cache" / "yada-yada"
 
 
 def _user_agent() -> str:

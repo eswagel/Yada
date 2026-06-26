@@ -22,9 +22,11 @@ class AutoResolver:
         launch_zotero: bool = True,
         web_first: bool = True,
         use_zotero: bool = True,
+        cache_dir: str | None = None,
+        use_cache: bool = True,
     ):
         self.zotero = ZoteroLocalClient(base_url=zotero_url, library=library)
-        self.web = WebMetadataResolver()
+        self.web = WebMetadataResolver(cache_dir=cache_dir, use_cache=use_cache)
         self.launch_zotero = launch_zotero
         self.web_first = web_first
         self.use_zotero = use_zotero
