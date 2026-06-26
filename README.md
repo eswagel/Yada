@@ -1,11 +1,12 @@
 # Yada Yada
 
-Yada Yada is a small citation plumbing layer for AI agents. The point is to stop agents from hand-writing citations when Zotero can resolve, store, and format the source of truth.
+Yada Yada is a small citation plumbing layer for AI agents. The point is to stop agents from hand-writing citations when standard metadata services and Zotero can resolve, store, and format the source correctly.
 
 This prototype provides a `yada` CLI with an automatic resolver chain:
 
 - `--demo`: fully offline fixtures, useful for testing agent workflows without touching a Zotero library.
-- default mode: search local Zotero, try to launch Zotero if the local API is unreachable, then fall back to public web metadata where possible.
+- default mode: use public web metadata first, then optionally use local Zotero if web resolution fails.
+- `--zotero-first`: try local Zotero before public web metadata.
 - `--local-only`: search only a running Zotero local API at `http://127.0.0.1:23119/api`.
 
 ## Install for local development
@@ -57,13 +58,14 @@ yada resolve --url "https://opg.optica.org/oe/fulltext.cfm?uri=oe-29-23-37525" -
 yada bib --items ABCD1234 EFGH5678 --style chicago-note-bibliography
 ```
 
-Yada Yada uses Zotero as the preferred source of truth. It first searches the local library for an existing item by DOI, URL, item key, title, or arXiv ID. If the local API is unreachable, it tries to launch Zotero from `ZOTERO_PATH`, `PATH`, or common Windows install locations, then retries.
+Yada Yada starts with public web metadata because most agent-discovered sources are online. DOI inputs and many publisher URLs are resolved through Crossref. Web responses include `metadata_provider` and a message saying whether the item is stored in Zotero.
 
-If Zotero still cannot resolve the source, Yada Yada falls back to public web metadata. DOI inputs and many publisher URLs are resolved through Crossref. Web fallback responses include `metadata_provider` and a message saying that the item is not yet stored in Zotero.
+If web metadata cannot resolve a source, Yada Yada can still use Zotero as an optional fallback. It searches the local library for an existing item by DOI, URL, item key, title, or arXiv ID. If the local API is unreachable, it tries to launch Zotero from `ZOTERO_PATH`, `PATH`, or common Windows install locations, then retries.
 
-Use Zotero-only mode when you want strict source-of-truth behavior:
+Use Zotero-first or Zotero-only mode when you want strict library behavior:
 
 ```powershell
+yada --zotero-first resolve --url "https://www.zotero.org/support/quick_start_guide" --style apa
 yada --local-only resolve --url "https://www.zotero.org/support/quick_start_guide" --style apa
 ```
 
@@ -108,14 +110,16 @@ Example response shape:
 ```json
 {
   "status": "resolved",
-  "mode": "local-zotero",
+  "mode": "auto",
   "style": "apa",
   "created": false,
+  "resolved_by": "web-metadata",
+  "metadata_provider": "Crossref",
   "input": {
     "doi": "10.1103/physrevlett.24.156"
   },
-  "zotero_item_id": "ABCD1234",
-  "citation_key": null,
+  "zotero_item_id": null,
+  "citation_key": "AshkinAcceleration1970",
   "title": "Acceleration and Trapping of Particles by Radiation Pressure",
   "authors": ["Arthur Ashkin"],
   "year": "1970",

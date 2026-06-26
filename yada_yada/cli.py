@@ -24,7 +24,8 @@ def main(argv: list[str] | None = None) -> int:
             zotero_url=args.zotero_url,
             library=args.library,
             launch_zotero=not args.no_launch_zotero,
-            web_fallback=not args.no_web_fallback,
+            web_first=not args.zotero_first,
+            use_zotero=not args.no_zotero,
         )
 
     if args.command in {"resolve", "cite"}:
@@ -62,12 +63,13 @@ def main(argv: list[str] | None = None) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="yada",
-        description="Resolve citation inputs through Zotero and return structured JSON for agents.",
+        description="Resolve citation inputs through web metadata and optional Zotero integration.",
     )
     parser.add_argument("--demo", action="store_true", help="Use built-in fixtures instead of a Zotero library.")
     parser.add_argument("--local-only", action="store_true", help="Only use the Zotero local API.")
+    parser.add_argument("--no-zotero", action="store_true", help="Do not use local Zotero after web metadata fails.")
+    parser.add_argument("--zotero-first", action="store_true", help="Try local Zotero before public web metadata.")
     parser.add_argument("--no-launch-zotero", action="store_true", help="Do not try to launch Zotero automatically.")
-    parser.add_argument("--no-web-fallback", action="store_true", help="Do not fall back to public web metadata.")
     parser.add_argument("--zotero-url", default="http://127.0.0.1:23119/api", help="Zotero local API base URL.")
     parser.add_argument("--library", default="users/0", help="Zotero library path, for example users/0.")
 

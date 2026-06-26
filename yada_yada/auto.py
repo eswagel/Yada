@@ -20,15 +20,36 @@ class AutoResolver:
         zotero_url: str = "http://127.0.0.1:23119/api",
         library: str = "users/0",
         launch_zotero: bool = True,
-        web_fallback: bool = True,
+        web_first: bool = True,
+        use_zotero: bool = True,
     ):
         self.zotero = ZoteroLocalClient(base_url=zotero_url, library=library)
         self.web = WebMetadataResolver()
         self.launch_zotero = launch_zotero
-        self.web_fallback = web_fallback
+        self.web_first = web_first
+        self.use_zotero = use_zotero
 
     def resolve(self, source: SourceInput, *, style: str = "apa", create_minimal: bool = False) -> dict:
         attempts = []
+        if self.web_first:
+            web_result = self.web.resolve(source, style=style, create_minimal=create_minimal)
+            attempts.append(_attempt_summary(web_result))
+            if web_result["status"] == "resolved":
+                web_result["mode"] = "auto"
+                web_result["resolved_by"] = "web-metadata"
+                web_result["attempts"] = attempts
+                return web_result
+
+        if not self.use_zotero:
+            return {
+                **unresolved_response(
+                    source,
+                    mode="auto",
+                    message="Could not resolve through public web metadata.",
+                ),
+                "attempts": attempts,
+            }
+
         local_result = self.zotero.resolve(source, style=style, create_minimal=create_minimal)
         attempts.append(_attempt_summary(local_result))
         if local_result["status"] == "resolved":
@@ -50,7 +71,7 @@ class AutoResolver:
                     retry_result["attempts"] = attempts
                     return retry_result
 
-        if self.web_fallback:
+        if not self.web_first:
             web_result = self.web.resolve(source, style=style, create_minimal=create_minimal)
             attempts.append(_attempt_summary(web_result))
             if web_result["status"] == "resolved":
@@ -63,7 +84,7 @@ class AutoResolver:
             **unresolved_response(
                 source,
                 mode="auto",
-                message="Could not resolve through local Zotero, Zotero auto-launch, or public web metadata.",
+                message="Could not resolve through public web metadata, local Zotero, or Zotero auto-launch.",
             ),
             "attempts": attempts,
         }
@@ -112,4 +133,3 @@ def _attempt_summary(result: dict) -> dict:
         "status": result.get("status"),
         "message": result.get("message"),
     }
-
