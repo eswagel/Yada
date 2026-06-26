@@ -13,6 +13,7 @@ from yada.web import (
     _item_from_bibtex,
     _item_from_crossref,
     _item_from_openreview,
+    _item_from_supplied_source,
     _item_from_webpage,
     _item_from_zotero_translation,
     _openreview_id_from_url,
@@ -114,6 +115,7 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(item.year, "2021")
         self.assertEqual(item.raw["metadata_provider"], "arXiv")
         self.assertIn("archivePrefix = {arXiv}", item.bibtex)
+        self.assertIn("@article{", item.bibtex)
 
     def test_default_cache_dir_is_outside_working_tree(self):
         resolver = WebMetadataResolver()
@@ -141,6 +143,19 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(item.raw["metadata_provider"], "Zotero translation-server")
         self.assertEqual(item.authors, ["Ada Lovelace"])
         self.assertIn("Proceedings of Machine Learning Research", item.formatted_bibliography_entry)
+
+    def test_zotero_translation_software_uses_misc_bibtex_entry(self):
+        item = _item_from_zotero_translation(
+            {
+                "itemType": "computerProgram",
+                "title": "Avalanche: an End-to-End Library for Continual Learning",
+                "url": "https://avalanche.continualai.org/",
+            }
+        )
+
+        self.assertIn("@misc{", item.bibtex)
+        self.assertNotIn("@article{", item.bibtex)
+        self.assertIn("url = {https://avalanche.continualai.org/}", item.bibtex)
 
     def test_translation_server_multiple_results_are_ambiguous(self):
         class FakeClient(TranslationServerClient):
@@ -319,6 +334,29 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(item.raw["metadata_provider"], "Web page metadata")
         self.assertEqual(item.year, "2022")
         self.assertIn("https://transformer-circuits.pub/2022/toy_model/index.html", item.formatted_bibliography_entry)
+        self.assertIn("@misc{", item.bibtex)
+        self.assertNotIn("@article{", item.bibtex)
+
+    def test_partial_webpage_metadata_uses_misc_bibtex_entry(self):
+        item = _item_from_webpage(
+            "<html><head><title>Avalanche Documentation</title></head></html>",
+            "https://avalanche.continualai.org/",
+        )
+
+        self.assertIsNotNone(item)
+        self.assertIn("@misc{", item.bibtex)
+        self.assertNotIn("@article{", item.bibtex)
+        self.assertIn("url = {https://avalanche.continualai.org/}", item.bibtex)
+
+    def test_supplied_title_url_metadata_uses_misc_bibtex_entry(self):
+        item = _item_from_supplied_source(
+            SourceInput(title="Synthetic Library Documentation", url="https://example.test/docs")
+        )
+
+        self.assertIsNotNone(item)
+        self.assertIn("@misc{", item.bibtex)
+        self.assertNotIn("@article{", item.bibtex)
+        self.assertIn("url = {https://example.test/docs}", item.bibtex)
 
     def test_supplied_metadata_fallback_resolves_known_pdf(self):
         resolver = WebMetadataResolver(use_cache=False)

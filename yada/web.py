@@ -965,7 +965,8 @@ def _bibtex(work: dict[str, Any], citation_key: str) -> str:
         "archivePrefix": work.get("archivePrefix"),
         "eprint": work.get("eprint"),
     }
-    lines = [f"@article{{{citation_key},"]
+    entry_type = _bibtex_entry_type(work, fields)
+    lines = [f"@{entry_type}{{{citation_key},"]
     for key, value in fields.items():
         if value:
             lines.append(f"  {key} = {{{value}}},")
@@ -973,6 +974,37 @@ def _bibtex(work: dict[str, Any], citation_key: str) -> str:
         lines[-1] = lines[-1].rstrip(",")
     lines.append("}")
     return "\n".join(lines)
+
+
+def _bibtex_entry_type(work: dict[str, Any], fields: dict[str, Any]) -> str:
+    work_type = str(work.get("type") or "").lower()
+    article_types = {
+        "article",
+        "article-journal",
+        "conferencepaper",
+        "journalarticle",
+        "journal-article",
+        "paper-conference",
+        "posted-content",
+        "preprint",
+        "proceedings-article",
+    }
+    web_types = {
+        "blogpost",
+        "computerprogram",
+        "document",
+        "software",
+        "webpage",
+    }
+    if work_type in article_types:
+        return "article"
+    if work_type in web_types:
+        return "misc"
+    if fields.get("doi") or fields.get("archivePrefix") or fields.get("eprint"):
+        return "article"
+    if fields.get("url") and not (fields.get("journal") and fields.get("author") and fields.get("year")):
+        return "misc"
+    return "article"
 
 
 def _bibliographic_query_from_url(url: str) -> str | None:
