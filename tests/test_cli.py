@@ -541,6 +541,91 @@ class CliTest(unittest.TestCase):
                 if path.exists():
                     os.remove(path)
 
+    def test_bibliography_bibtex_only_preserves_unresolved_context(self):
+        source = Path(__file__).with_name("_bibliography_bib_only_unresolved_sources.json")
+        markdown = Path(__file__).with_name("_bibliography_bib_only_unresolved_sources_CLEANED.md")
+        bibtex = Path(__file__).with_name("_bibliography_only_unresolved.bib")
+        report = Path(__file__).with_name("_bibliography_bib_only_unresolved_sources_REPORT.json")
+        source.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {"key": "ashkin1970", "doi": "10.1103/physrevlett.24.156"},
+                        {"key": "missing", "title": "missing title"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(["--demo", "bibliography", str(source), "--bibtex-output", str(bibtex)])
+            payload = json.loads(output.getvalue())
+            references_bib = bibtex.read_text(encoding="utf-8")
+
+            self.assertEqual(code, 0)
+            self.assertIsNone(payload["markdown_output"])
+            self.assertIsNone(payload["report_output"])
+            self.assertFalse(markdown.exists())
+            self.assertFalse(report.exists())
+            self.assertIn("@article{ashkin1970", references_bib)
+            self.assertIn("% Yada unresolved/review summary:", references_bib)
+            self.assertIn("% - missing: status=unresolved; quality=unresolved; reasons=unresolved", references_bib)
+        finally:
+            for path in (source, markdown, bibtex, report):
+                if path.exists():
+                    os.remove(path)
+
+    def test_bibliography_agent_report_output_writes_concise_report(self):
+        source = Path(__file__).with_name("_bibliography_agent_report_sources.json")
+        bibtex = Path(__file__).with_name("_bibliography_agent_report.bib")
+        agent_report = Path(__file__).with_name("_bibliography_agent_report.json")
+        source.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {"key": "ashkin1970", "doi": "10.1103/physrevlett.24.156"},
+                        {"key": "missing", "title": "missing title"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(
+                    [
+                        "--demo",
+                        "bibliography",
+                        str(source),
+                        "--bibtex-output",
+                        str(bibtex),
+                        "--agent-report-output",
+                        str(agent_report),
+                    ]
+                )
+            summary = json.loads(output.getvalue())
+            report_payload = json.loads(agent_report.read_text(encoding="utf-8"))
+
+            self.assertEqual(code, 0)
+            self.assertEqual(summary["agent_report_output"], str(agent_report))
+            self.assertNotIn("results", summary)
+            self.assertNotIn("results", report_payload)
+            self.assertEqual(report_payload["artifacts"]["bibtex_output"], str(bibtex))
+            self.assertEqual(report_payload["artifacts"]["agent_report_output"], str(agent_report))
+            self.assertEqual(report_payload["count"], 2)
+            self.assertEqual(report_payload["status_counts"], {"resolved": 1, "unresolved": 1})
+            self.assertEqual(report_payload["resolution_quality_counts"], {"resolved_public": 1, "unresolved": 1})
+            self.assertEqual(report_payload["unresolved_keys"], ["missing"])
+            self.assertEqual(report_payload["review_needed_keys"], ["missing"])
+            self.assertEqual(report_payload["warnings_by_key"], {})
+        finally:
+            for path in (source, bibtex, agent_report):
+                if path.exists():
+                    os.remove(path)
+
     def test_bibliography_selected_outputs_can_include_report_without_markdown(self):
         source = Path(__file__).with_name("_bibliography_selected_sources.json")
         markdown = Path(__file__).with_name("_bibliography_selected_sources_CLEANED.md")

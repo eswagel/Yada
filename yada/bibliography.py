@@ -23,6 +23,7 @@ def build_bibliography(
     markdown_output: Path | None,
     bibtex_output: Path | None,
     report_output: Path | None = None,
+    agent_report_output: Path | None = None,
     translation_server_url: str | None = None,
     progress: Callable[..., None] | None = None,
 ) -> dict:
@@ -41,6 +42,7 @@ def build_bibliography(
         batch.get("needs_review", []),
         batch.get("warnings_by_key", {}),
         batch.get("warning_details_by_key", {}),
+        include_unresolved_summary=bool(bibtex_output and not markdown_output and not report_output),
     )
 
     if markdown_output:
@@ -64,12 +66,14 @@ def build_bibliography(
         "markdown_output": str(markdown_output) if markdown_output else None,
         "bibtex_output": str(bibtex_output) if bibtex_output else None,
         "report_output": str(report_output) if report_output else None,
+        "agent_report_output": str(agent_report_output) if agent_report_output else None,
         "rerun_command": bibliography_rerun_command(
             input_path=source_path,
             style=style,
             markdown_output=markdown_output,
             bibtex_output=bibtex_output,
             report_output=report_output,
+            agent_report_output=agent_report_output,
             translation_server_url=translation_server_url,
         ),
         "resolved_count": len(resolved),
@@ -83,10 +87,42 @@ def write_bibliography_report(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, indent=2, sort_keys=False) + "\n", encoding="utf-8")
 
 
-def compact_bibliography_summary(result: dict, report_output: Path | None) -> dict:
+def write_bibliography_agent_report(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(agent_bibliography_report(payload), indent=2, sort_keys=False) + "\n", encoding="utf-8")
+
+
+def agent_bibliography_report(result: dict) -> dict:
+    return {
+        "status": result["status"],
+        "input": result.get("input"),
+        "artifacts": {
+            "markdown_output": result.get("markdown_output"),
+            "bibtex_output": result.get("bibtex_output"),
+            "report_output": result.get("report_output"),
+            "agent_report_output": result.get("agent_report_output"),
+        },
+        "count": result["count"],
+        "resolved_count": result.get("resolved_count", 0),
+        "unresolved_count": result.get("unresolved_count", 0),
+        "status_counts": result["status_counts"],
+        "resolution_quality_counts": result.get("resolution_quality_counts", {}),
+        "unresolved_keys": unresolved_keys(result.get("results", [])),
+        "review_needed_keys": [str(item.get("key")) for item in result.get("needs_review", []) if item.get("key") is not None],
+        "warnings_by_key": result.get("warnings_by_key", {}),
+        "warning_details_by_key": result.get("warning_details_by_key", {}),
+    }
+
+
+def unresolved_keys(results: list[dict]) -> list[str]:
+    return [result_key(result) for result in results if result.get("status") != "resolved"]
+
+
+def compact_bibliography_summary(result: dict, report_output: Path | None, agent_report_output: Path | None = None) -> dict:
     return {
         "status": result["status"],
         "report_output": str(report_output) if report_output else None,
+        "agent_report_output": str(agent_report_output) if agent_report_output else None,
         "markdown_output": result.get("markdown_output"),
         "bibtex_output": result.get("bibtex_output"),
         "rerun_command": result.get("rerun_command"),
@@ -106,6 +142,7 @@ def bibliography_rerun_command(
     markdown_output: Path | None,
     bibtex_output: Path | None,
     report_output: Path | None,
+    agent_report_output: Path | None,
     translation_server_url: str | None,
 ) -> str:
     command = ["yada", "bibliography", str(input_path), "--style", style]
@@ -115,6 +152,8 @@ def bibliography_rerun_command(
         command.extend(["--bibtex-output", str(bibtex_output)])
     if report_output:
         command.extend(["--report-output", str(report_output)])
+    if agent_report_output:
+        command.extend(["--agent-report-output", str(agent_report_output)])
     if translation_server_url:
         command.extend(["--translation-server-url", translation_server_url])
     return shlex.join(command)
@@ -251,6 +290,7 @@ def bibliography_bibtex(
     needs_review: list[dict] | None = None,
     warnings_by_key: dict | None = None,
     warning_details_by_key: dict | None = None,
+    include_unresolved_summary: bool = False,
 ) -> str:
     review_by_key = review_items_by_key(needs_review or [])
     entries = []
@@ -265,7 +305,37 @@ def bibliography_bibtex(
         )
         entry = str(result["bibtex"]).strip()
         entries.append("\n".join([*comments, entry]) if comments else entry)
+    if include_unresolved_summary:
+        summary = bibtex_unresolved_summary(needs_review or [], warnings_by_key or {}, warning_details_by_key or {})
+        if summary:
+            entries.append(summary)
     return "\n\n".join(entries).rstrip() + ("\n" if entries else "")
+
+
+def bibtex_unresolved_summary(needs_review: list[dict], warnings_by_key: dict, warning_details_by_key: dict) -> str:
+    if not needs_review:
+        return ""
+
+    lines = ["% Yada unresolved/review summary:"]
+    for item in needs_review:
+        key = str(item.get("key") or item.get("index") or "unknown")
+        status = item.get("status") or "unknown"
+        quality = item.get("resolution_quality")
+        reasons = [review_reason_label(reason) for reason in item.get("reasons", [])]
+        details = [f"status={status}"]
+        if quality:
+            details.append(f"quality={quality}")
+        if reasons:
+            details.append(f"reasons={', '.join(reasons)}")
+        lines.append(f"% - {bibtex_comment_text(key)}: {bibtex_comment_text('; '.join(details))}")
+        for warning in warnings_by_key.get(key, []):
+            lines.append(f"%   warning: {bibtex_comment_text(str(warning))}")
+        for warning_detail in warning_details_by_key.get(key, []):
+            if isinstance(warning_detail, dict):
+                code = warning_detail.get("code") or "warning"
+                message = warning_detail.get("message") or code
+                lines.append(f"%   warning {bibtex_comment_text(str(code))}: {bibtex_comment_text(str(message))}")
+    return "\n".join(lines)
 
 
 def review_items_by_key(needs_review: list[dict]) -> dict[str, dict]:
