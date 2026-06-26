@@ -5,9 +5,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
-import subprocess
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -37,10 +34,8 @@ class WebMetadataResolver:
         self.use_cache = use_cache
         self.warnings: list[str] = []
         self.translation_server = (
-            AutoTranslationServerClient(cache_dir=self.cache_dir)
-            if translation_server_url in {None, "", "auto"}
-            else None
-            if translation_server_url == "none"
+            None
+            if translation_server_url in {None, "", "none"}
             else TranslationServerClient(translation_server_url)
         )
 
@@ -131,6 +126,8 @@ class WebMetadataResolver:
                     return self._translation_server_work(source.url)
                 except WebMetadataError as exc:
                     self.warnings.append(str(exc))
+            else:
+                self._warn_zotero_not_configured()
 
             if source.title:
                 try:
@@ -291,6 +288,20 @@ class WebMetadataResolver:
         cache_path.write_text(text, encoding="utf-8")
         return text
 
+    def _warn_zotero_not_configured(self) -> None:
+        notice = (
+            "Zotero translation-server is not configured. Web-page citation results may be less reliable. "
+            "Run `python scripts/yada_cite.py doctor` for setup guidance, or pass --translation-server-url."
+        )
+        self.warnings.append(notice)
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            marker = self.cache_dir / "zotero_notice_seen"
+            if not marker.exists():
+                marker.write_text(notice, encoding="utf-8")
+        except OSError:
+            pass
+
 
 class WebMetadataError(RuntimeError):
     pass
@@ -356,127 +367,6 @@ class TranslationServerClient:
             raise WebMetadataError(f"Translation server request failed with HTTP {exc.code}: {body}") from exc
         except urllib.error.URLError as exc:
             raise WebMetadataError(f"Could not reach translation server at {self.base_url}.") from exc
-
-
-class AutoTranslationServerClient(TranslationServerClient):
-    def __init__(self, base_url: str = "http://127.0.0.1:1969", cache_dir: Path | None = None):
-        super().__init__(base_url)
-        self.cache_dir = cache_dir or _default_cache_dir()
-        self._attempted_start = False
-
-    def translate_url(self, url: str) -> ResolvedItem:
-        self.ensure_available()
-        return super().translate_url(url)
-
-    def ensure_available(self) -> None:
-        if self._is_running():
-            return
-        if self._attempted_start:
-            raise WebMetadataError(self._startup_error())
-        self._attempted_start = True
-
-        errors = []
-        for starter in (self._start_with_docker, self._start_from_source):
-            try:
-                starter()
-                if self._wait_until_running():
-                    return
-            except WebMetadataError as exc:
-                errors.append(str(exc))
-        raise WebMetadataError(self._startup_error(errors))
-
-    def _is_running(self) -> bool:
-        try:
-            with urllib.request.urlopen(self.base_url, timeout=2):
-                return True
-        except Exception:
-            return False
-
-    def _wait_until_running(self) -> bool:
-        for _ in range(30):
-            if self._is_running():
-                return True
-            time.sleep(1)
-        return False
-
-    def _start_with_docker(self) -> None:
-        if not shutil.which("docker"):
-            raise WebMetadataError("Docker is not available for Zotero translation-server auto-start.")
-        name = "yada-zotero-translation-server"
-        start = subprocess.run(
-            ["docker", "start", name],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        if start.returncode == 0:
-            return
-        run = subprocess.run(
-            [
-                "docker",
-                "run",
-                "-d",
-                "-p",
-                "1969:1969",
-                "--rm",
-                "--name",
-                name,
-                "zotero/translation-server",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        if run.returncode != 0:
-            raise WebMetadataError("Docker could not start zotero/translation-server.")
-
-    def _start_from_source(self) -> None:
-        if not shutil.which("git") or not shutil.which("npm"):
-            raise WebMetadataError("Git and npm are required for source-based Zotero translation-server auto-start.")
-        checkout = self.cache_dir.parent / "translation-server"
-        if not (checkout / "package.json").exists():
-            checkout.parent.mkdir(parents=True, exist_ok=True)
-            clone = subprocess.run(
-                [
-                    "git",
-                    "clone",
-                    "--recurse-submodules",
-                    "https://github.com/zotero/translation-server",
-                    str(checkout),
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-            if clone.returncode != 0:
-                raise WebMetadataError("Could not clone zotero/translation-server for auto-start.")
-        if not (checkout / "node_modules").exists():
-            install = subprocess.run(
-                ["npm", "install"],
-                cwd=checkout,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-            if install.returncode != 0:
-                raise WebMetadataError("Could not install zotero/translation-server dependencies.")
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        subprocess.Popen(
-            ["npm", "start"],
-            cwd=checkout,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
-            creationflags=creationflags,
-        )
-
-    def _startup_error(self, errors: list[str] | None = None) -> str:
-        detail = f" Details: {'; '.join(errors)}" if errors else ""
-        return (
-            "Could not auto-start Zotero translation-server. "
-            "Yada tried an existing server, Docker, and a cached Node checkout."
-            f"{detail}"
-        )
 
 
 def _request_text(url: str) -> str:

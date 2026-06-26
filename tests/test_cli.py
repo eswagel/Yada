@@ -115,6 +115,17 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(payload["status_counts"], {"resolved": 1})
 
+    def test_doctor_reports_zotero_setup_status(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(["doctor"])
+
+        payload = json.loads(output.getvalue())
+        self.assertIn(code, {0, 2})
+        self.assertIn(payload["status"], {"ok", "needs_setup"})
+        self.assertIn("zotero_translation_server", payload)
+        self.assertIn("setup", payload)
+
 
 if __name__ == "__main__":
     unittest.main()

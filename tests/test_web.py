@@ -4,7 +4,6 @@ from unittest.mock import patch
 import yada.web as web
 from yada.models import SourceInput
 from yada.web import (
-    AutoTranslationServerClient,
     WebMetadataResolver,
     WebMetadataError,
     TranslationAmbiguous,
@@ -161,22 +160,15 @@ class WebMetadataTest(unittest.TestCase):
 
         self.assertEqual(len(ctx.exception.candidates), 2)
 
-    def test_auto_translation_server_reports_bootstrap_failure(self):
-        class FakeAutoClient(AutoTranslationServerClient):
-            def _is_running(self):
-                return False
+    def test_url_without_zotero_reports_reliability_warning(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_text_cached = lambda url: "<html><title>Example Page</title></html>"
 
-            def _start_with_docker(self):
-                raise WebMetadataError("no docker")
+        result = resolver.resolve(SourceInput(url="https://example.test/page"))
 
-            def _start_from_source(self):
-                raise WebMetadataError("no source")
-
-        with self.assertRaises(WebMetadataError) as ctx:
-            FakeAutoClient().translate_url("https://example.test")
-
-        self.assertIn("Could not auto-start Zotero translation-server", str(ctx.exception))
-        self.assertIn("no docker", str(ctx.exception))
+        self.assertEqual(result["status"], "resolved")
+        self.assertIn("warnings", result)
+        self.assertIn("Zotero translation-server is not configured", result["warnings"][0])
 
     def test_pmlr_embedded_bibtex_maps_to_item(self):
         html = """<code class="citecode" id="bibtex">@InProceedings{pmlr-v162-mirzadeh22a,

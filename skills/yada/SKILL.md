@@ -38,9 +38,10 @@ python scripts/yada_cite.py cite --doi "10.1364/oe.442532"
 python scripts/yada_cite.py cite --url "https://opg.optica.org/oe/fulltext.cfm?uri=oe-29-23-37525"
 python scripts/yada_cite.py resolve --url "https://example.org/paper.pdf" --title "Exact paper title from the draft" --author "First Author" --year 2002
 python scripts/yada_cite.py cite --url "https://openreview.net/forum?id=..."
-python scripts/yada_cite.py cite --url "https://example.org/page" --translation-server-url none
+python scripts/yada_cite.py cite --url "https://example.org/page" --translation-server-url "http://127.0.0.1:1969"
 python scripts/yada_cite.py resolve --title "Analysis of complex multidimensional optical spectra by linear prediction"
 python scripts/yada_cite.py batch sources.json
+python scripts/yada_cite.py doctor
 ```
 
 Batch input may be a JSON array, an object with `items` or `entries`, or JSONL. Each entry supports `doi`, `url`, `arxiv`, `title`, optional supplied metadata fields `author`/`authors`, `year`, `container`, and optional `key`:
@@ -68,6 +69,8 @@ For `resolve`, also use:
 
 This skill does not require a global `yada` install. Codex runs the bundled Python script as the skill resource; the user should not need to install or call the CLI manually.
 
-Zotero translation-server is enabled by default for URL/page-style sources. The script first checks `http://127.0.0.1:1969`; if no server is reachable, it tries to start one with Docker, then with a cached `zotero/translation-server` source checkout using Git and npm. Use `--translation-server-url none` only when you intentionally want to disable Zotero.
+Yada works without Zotero out of the box. Without Zotero, URL/page-style citations are less reliable, so tell the user when `warnings` report that Zotero translation-server is not configured.
 
-If Yada returns `warnings` saying Zotero could not auto-start, report that as a workflow problem. Treat `ambiguous` from translation-server as a required choice, not a successful citation.
+To use Zotero, run `python scripts/yada_cite.py doctor` and follow its setup guidance. Do not silently install or download Zotero translation-server during citation. Once a server is running, pass `--translation-server-url "http://127.0.0.1:1969"` or set `YADA_TRANSLATION_SERVER_URL`.
+
+Treat `ambiguous` from translation-server as a required choice, not a successful citation.

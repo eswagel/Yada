@@ -66,7 +66,7 @@ Useful flags:
 - `--key`: override the generated citation key.
 - `--no-cache`: skip metadata cache reads and writes.
 - `--cache-dir`: choose a specific metadata cache directory.
-- `--translation-server-url`: Zotero translation-server URL, `auto` to start/use a local server, or `none` to disable. Defaults to `auto`.
+- `--translation-server-url`: Zotero translation-server base URL, for example `http://127.0.0.1:1969`. Omit to use direct metadata only.
 
 The default cache lives outside the working repository:
 
@@ -116,26 +116,37 @@ These run before generic DOI extraction or translation-server fallback.
 
 ## Zotero Translators
 
-Yada uses Zotero's translator ecosystem for URL/page-style sources by default. It first checks for a running translation-server at `http://127.0.0.1:1969`. If none is reachable, it tries to start one automatically:
+Yada works without Zotero out of the box, using direct public metadata, repository APIs, and supplied metadata. Zotero translation-server is recommended for more reliable URL/page-style citation, but it is explicit setup rather than a hidden runtime install.
 
-1. start an existing Docker container named `yada-zotero-translation-server`;
-2. run `zotero/translation-server` with Docker;
-3. clone `zotero/translation-server` into Yada's cache, run `npm install`, and start it with `npm start`.
-
-This requires either Docker or Git plus npm for the first bootstrap. After startup, Yada calls translation-server's `/web` endpoint before generic Crossref title search for URL sources.
+Check setup status:
 
 ```powershell
-yada cite --url "https://avalanche.continualai.org/"
-yada cite --url "https://avalanche.continualai.org/" --translation-server-url none
+yada doctor
 ```
 
-You can pin an existing server explicitly:
+Recommended explicit setup with Docker:
+
+```powershell
+docker run -d -p 1969:1969 --rm --name yada-zotero-translation-server zotero/translation-server
+yada cite --url "https://avalanche.continualai.org/" --translation-server-url "http://127.0.0.1:1969"
+```
+
+Alternative explicit setup from source:
+
+```powershell
+git clone --recurse-submodules https://github.com/zotero/translation-server
+cd translation-server
+npm install
+npm start
+```
+
+Then configure Yada:
 
 ```powershell
 $env:YADA_TRANSLATION_SERVER_URL = "http://127.0.0.1:1969"
 ```
 
-If Zotero cannot be started, Yada adds a `warnings` entry and continues with direct metadata, web-page metadata, or supplied metadata. If translation-server returns multiple candidates, Yada returns `ambiguous` rather than guessing.
+If Zotero is not configured, Yada adds a `warnings` entry for URL sources and continues with direct metadata, web-page metadata, or supplied metadata. Agents should tell the user that web-page citation reliability is lower until Zotero is configured. If translation-server returns multiple candidates, Yada returns `ambiguous` rather than guessing.
 
 ## Demo mode
 

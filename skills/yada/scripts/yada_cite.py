@@ -7,9 +7,7 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -20,7 +18,7 @@ from typing import Any
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Resolve citation metadata from public web metadata.")
-    parser.add_argument("command", choices=["cite", "resolve", "batch"])
+    parser.add_argument("command", choices=["cite", "resolve", "batch", "doctor"])
     parser.add_argument("input", nargs="?", help="JSON or JSONL file for batch mode.")
     parser.add_argument("--doi")
     parser.add_argument("--url")
@@ -36,10 +34,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache-dir", help="Override the metadata cache directory.")
     parser.add_argument(
         "--translation-server-url",
-        default=os.environ.get("YADA_TRANSLATION_SERVER_URL", "auto"),
-        help="Zotero translation-server URL, 'auto' to start/use a local server, or 'none' to disable. Default: auto.",
+        default=os.environ.get("YADA_TRANSLATION_SERVER_URL"),
+        help="Zotero translation-server base URL, for example http://127.0.0.1:1969. Omit to use direct metadata only.",
     )
     args = parser.parse_args(argv)
+
+    if args.command == "doctor":
+        json.dump(doctor(args.translation_server_url), sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 0
 
     if args.command == "batch":
         if not args.input:
@@ -397,12 +400,17 @@ def url_work(
         except CitationError:
             if not title:
                 raise
-    if translation_server_url:
+    if translation_server_url and translation_server_url != "none":
         try:
             return translation_server_work(url, translation_server_url)
         except CitationError as exc:
             if warnings is not None:
                 warnings.append(str(exc))
+    elif warnings is not None:
+        warnings.append(
+            "Zotero translation-server is not configured. Web-page citation results may be less reliable. "
+            "Run `python scripts/yada_cite.py doctor` for setup guidance, or pass --translation-server-url."
+        )
     if title:
         try:
             item = item_from_crossref(
@@ -536,10 +544,6 @@ def webpage_work(url: str, *, title: str | None, cache_dir: Path | None, use_cac
 
 
 def translation_server_work(url: str, base_url: str) -> dict[str, Any]:
-    if base_url == "none":
-        raise CitationError("Zotero translation-server is disabled.")
-    if base_url in {"", "auto"}:
-        base_url = ensure_translation_server()
     request = urllib.request.Request(
         f"{base_url.rstrip('/')}/web",
         method="POST",
@@ -578,25 +582,6 @@ def translation_server_work(url: str, base_url: str) -> dict[str, Any]:
     return items[0]
 
 
-def ensure_translation_server(base_url: str = "http://127.0.0.1:1969") -> str:
-    if translation_server_running(base_url):
-        return base_url
-    errors = []
-    for starter in (start_translation_server_with_docker, start_translation_server_from_source):
-        try:
-            starter()
-            if wait_for_translation_server(base_url):
-                return base_url
-        except CitationError as exc:
-            errors.append(str(exc))
-    detail = f" Details: {'; '.join(errors)}" if errors else ""
-    raise CitationError(
-        "Could not auto-start Zotero translation-server. "
-        "Yada tried an existing server, Docker, and a cached Node checkout."
-        f"{detail}"
-    )
-
-
 def translation_server_running(base_url: str) -> bool:
     try:
         with urllib.request.urlopen(base_url, timeout=2):
@@ -605,80 +590,28 @@ def translation_server_running(base_url: str) -> bool:
         return False
 
 
-def wait_for_translation_server(base_url: str) -> bool:
-    for _ in range(30):
-        if translation_server_running(base_url):
-            return True
-        time.sleep(1)
-    return False
-
-
-def start_translation_server_with_docker() -> None:
-    if not shutil.which("docker"):
-        raise CitationError("Docker is not available for Zotero translation-server auto-start.")
-    name = "yada-zotero-translation-server"
-    start = subprocess.run(["docker", "start", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    if start.returncode == 0:
-        return
-    run = subprocess.run(
-        [
-            "docker",
-            "run",
-            "-d",
-            "-p",
-            "1969:1969",
-            "--rm",
-            "--name",
-            name,
-            "zotero/translation-server",
+def doctor(translation_server_url: str | None) -> dict[str, Any]:
+    server_url = translation_server_url or "http://127.0.0.1:1969"
+    server_reachable = translation_server_running(server_url)
+    return {
+        "status": "ok" if server_reachable else "needs_setup",
+        "zotero_translation_server": {
+            "configured_url": translation_server_url,
+            "checked_url": server_url,
+            "reachable": server_reachable,
+        },
+        "local_tools": {
+            "docker": bool(shutil.which("docker")),
+            "git": bool(shutil.which("git")),
+            "npm": bool(shutil.which("npm")),
+        },
+        "setup": [
+            "Zotero translation-server is optional but improves web-page citation reliability.",
+            "Recommended explicit setup with Docker: docker run -d -p 1969:1969 --rm --name yada-zotero-translation-server zotero/translation-server",
+            "Alternative explicit setup: git clone --recurse-submodules https://github.com/zotero/translation-server, run npm install, then npm start.",
+            "Then run Yada with --translation-server-url http://127.0.0.1:1969 or set YADA_TRANSLATION_SERVER_URL.",
         ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    if run.returncode != 0:
-        raise CitationError("Docker could not start zotero/translation-server.")
-
-
-def start_translation_server_from_source() -> None:
-    if not shutil.which("git") or not shutil.which("npm"):
-        raise CitationError("Git and npm are required for source-based Zotero translation-server auto-start.")
-    checkout = default_cache_dir().parent / "translation-server"
-    if not (checkout / "package.json").exists():
-        checkout.parent.mkdir(parents=True, exist_ok=True)
-        clone = subprocess.run(
-            [
-                "git",
-                "clone",
-                "--recurse-submodules",
-                "https://github.com/zotero/translation-server",
-                str(checkout),
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        if clone.returncode != 0:
-            raise CitationError("Could not clone zotero/translation-server for auto-start.")
-    if not (checkout / "node_modules").exists():
-        install = subprocess.run(
-            ["npm", "install"],
-            cwd=checkout,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        if install.returncode != 0:
-            raise CitationError("Could not install zotero/translation-server dependencies.")
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    subprocess.Popen(
-        ["npm", "start"],
-        cwd=checkout,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        stdin=subprocess.DEVNULL,
-        creationflags=creationflags,
-    )
+    }
 
 
 def request_json_cached(url: str, *, cache_dir: Path | None, use_cache: bool) -> dict[str, Any]:

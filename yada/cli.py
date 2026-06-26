@@ -4,6 +4,9 @@ import argparse
 import json
 import os
 import sys
+import shutil
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from .demo import DemoResolver
@@ -67,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
         print_json(result)
         return 0 if result["status"] == "ok" else 2
 
+    if args.command == "doctor":
+        result = doctor(args.translation_server_url)
+        print_json(result)
+        return 0 if result["status"] == "ok" else 2
+
     parser.error("Unknown command")
     return 2
 
@@ -81,8 +89,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cache-dir", help="Override the metadata cache directory.")
     parser.add_argument(
         "--translation-server-url",
-        default=os.environ.get("YADA_TRANSLATION_SERVER_URL", "auto"),
-        help="Zotero translation-server URL, 'auto' to start/use a local server, or 'none' to disable. Default: auto.",
+        default=os.environ.get("YADA_TRANSLATION_SERVER_URL"),
+        help="Zotero translation-server base URL, for example http://127.0.0.1:1969. Omit to use direct metadata only.",
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -100,6 +108,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = subparsers.add_parser("check", help="Find structured citation placeholders in a draft.")
     check.add_argument("draft", help="Markdown or text file to scan.")
+
+    subparsers.add_parser("doctor", help="Check Zotero translation-server setup and show setup guidance.")
 
     return parser
 
@@ -267,6 +277,38 @@ def check_draft(path: Path) -> dict:
         "placeholders": placeholders,
         "message": "Use placeholders like [[cite:doi=10.1103/physrevlett.24.156]].",
     }
+
+
+def doctor(translation_server_url: str | None) -> dict:
+    server_url = translation_server_url or "http://127.0.0.1:1969"
+    server_reachable = url_reachable(server_url)
+    return {
+        "status": "ok" if server_reachable else "needs_setup",
+        "zotero_translation_server": {
+            "configured_url": translation_server_url,
+            "checked_url": server_url,
+            "reachable": server_reachable,
+        },
+        "local_tools": {
+            "docker": bool(shutil.which("docker")),
+            "git": bool(shutil.which("git")),
+            "npm": bool(shutil.which("npm")),
+        },
+        "setup": [
+            "Zotero translation-server is optional but improves web-page citation reliability.",
+            "Recommended explicit setup with Docker: docker run -d -p 1969:1969 --rm --name yada-zotero-translation-server zotero/translation-server",
+            "Alternative explicit setup: git clone --recurse-submodules https://github.com/zotero/translation-server, run npm install, then npm start.",
+            "Then run Yada with --translation-server-url http://127.0.0.1:1969 or set YADA_TRANSLATION_SERVER_URL.",
+        ],
+    }
+
+
+def url_reachable(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=2):
+            return True
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
 
 
 def print_json(payload: dict) -> None:
