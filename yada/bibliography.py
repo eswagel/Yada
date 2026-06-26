@@ -403,11 +403,16 @@ def bibliography_bibtex(
 
 
 def bibtex_unresolved_summary(needs_review: list[dict], warnings_by_key: dict, warning_details_by_key: dict) -> str:
-    if not needs_review:
+    summary_items = [
+        item
+        for item in needs_review
+        if item.get("status") != "resolved"
+    ]
+    if not summary_items:
         return ""
 
     lines = ["% Yada unresolved/review summary:"]
-    for item in sorted_needs_review_for_display(needs_review):
+    for item in sorted_needs_review_for_display(summary_items):
         key = str(item.get("key") or item.get("index") or "unknown")
         status = item.get("status") or "unknown"
         quality = item.get("resolution_quality")
@@ -442,9 +447,8 @@ def bibtex_high_risk_review_summary(needs_review: list[dict], warning_details_by
             if not isinstance(warning_detail, dict) or warning_priority(warning_detail) < 100:
                 continue
             code = warning_detail.get("code") or "warning"
-            message = warning_detail.get("message") or code
-            lines.append(f"% - {bibtex_comment_text(key)} HIGH-RISK warning {bibtex_comment_text(str(code))}: {bibtex_comment_text(str(message))}")
-    return "\n".join(lines)
+            lines.append(f"% - {bibtex_comment_text(key)} HIGH-RISK warning {bibtex_comment_text(str(code))}")
+    return "\n".join(lines) if len(lines) > 1 else ""
 
 
 def review_items_by_key(needs_review: list[dict]) -> dict[str, dict]:

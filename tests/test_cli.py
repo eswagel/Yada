@@ -1143,6 +1143,44 @@ class CliTest(unittest.TestCase):
                 if path.exists():
                     os.remove(path)
 
+    def test_bibliography_bibtex_only_dedupes_high_risk_warning_text(self):
+        source = Path(__file__).with_name("_bibliography_priority_bib_only_sources.json")
+        bibtex = Path(__file__).with_name("_bibliography_priority_only.bib")
+        source.write_text("[]", encoding="utf-8")
+        entries = [
+            {"key": "wrong-doi", "title": "Wrong DOI Source"},
+            {"key": "missing", "title": "Missing Source"},
+        ]
+        try:
+            build_bibliography(
+                entries,
+                resolver=PriorityReviewResolver(),
+                style="apa",
+                source_path=source,
+                markdown_output=None,
+                bibtex_output=bibtex,
+            )
+            references_bib = bibtex.read_text(encoding="utf-8")
+
+            self.assertIn("% Yada high-risk review summary:", references_bib)
+            self.assertIn("% - wrong-doi HIGH-RISK warning metadata_conflict", references_bib)
+            wrong_block = next(block for block in references_bib.strip().split("\n\n") if "@article{wrong-doi" in block)
+            self.assertTrue(wrong_block.startswith("% Yada review: HIGH-RISK warning metadata_conflict"))
+            self.assertIn("warning supplied_metadata_field_fill", wrong_block)
+            self.assertIn("% Yada unresolved/review summary:", references_bib)
+            self.assertIn("% - missing: status=unresolved; quality=unresolved; reasons=unresolved", references_bib)
+            self.assertEqual(references_bib.count("metadata_conflict"), 2)
+            self.assertEqual(
+                references_bib.count("Public metadata conflicts with caller-supplied metadata for: title."),
+                0,
+            )
+            unresolved_summary = references_bib.split("% Yada unresolved/review summary:", maxsplit=1)[1]
+            self.assertNotIn("wrong-doi", unresolved_summary)
+        finally:
+            for path in (source, bibtex):
+                if path.exists():
+                    os.remove(path)
+
     def test_bibliography_bibtex_quality_findings_are_reported_and_commented(self):
         source = Path(__file__).with_name("_bibliography_quality_sources.json")
         markdown = Path(__file__).with_name("_bibliography_quality_cleaned.md")
@@ -1398,6 +1436,14 @@ class PriorityReviewResolver:
             "year": "2026",
             "formatted_bibliography_entry": f"Author, P. (2026). {source.title}.",
         }
+        if source.title == "Missing Source":
+            return {
+                "status": "unresolved",
+                "mode": self.mode,
+                "style": style,
+                "input": {"title": source.title},
+                "message": "No reliable metadata found.",
+            }
         if source.title == "Wrong DOI Source":
             return {
                 **base,
