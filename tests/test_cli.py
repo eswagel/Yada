@@ -369,6 +369,63 @@ class CliTest(unittest.TestCase):
         self.assertEqual(compact["warning_details_by_key"], payload["warning_details_by_key"])
         self.assertEqual(compact["fallback_warning_details_by_key"], payload["fallback_warning_details_by_key"])
 
+    def test_batch_summary_splits_resolved_quality_from_top_level_status_counts(self):
+        payload = {
+            "results": [
+                {
+                    "index": 0,
+                    "key": "public",
+                    "status": "resolved",
+                    "metadata_provider": "Crossref",
+                    "authors": ["Ada Lovelace"],
+                    "year": "2024",
+                },
+                {
+                    "index": 1,
+                    "key": "partial",
+                    "status": "resolved",
+                    "metadata_provider": "Direct metadata",
+                    "authors": [],
+                    "year": None,
+                    "warnings": ["Public metadata was incomplete."],
+                },
+                {
+                    "index": 2,
+                    "key": "supplied",
+                    "status": "resolved",
+                    "metadata_provider": "Supplied metadata",
+                    "authors": ["Grace Hopper"],
+                    "year": "2023",
+                },
+                {"index": 3, "key": "missing", "status": "unresolved"},
+                {"index": 4, "key": "bad", "status": "invalid"},
+                {"index": 5, "key": "choice", "status": "ambiguous"},
+            ]
+        }
+
+        add_batch_review_summary(payload)
+        compact = compact_batch_summary(
+            {
+                **payload,
+                "status": "completed",
+                "count": 6,
+                "status_counts": {"resolved": 3, "unresolved": 1, "invalid": 1, "ambiguous": 1},
+            },
+            "out.json",
+        )
+
+        expected_counts = {
+            "resolved_public": 1,
+            "resolved_partial": 1,
+            "resolved_supplied": 1,
+            "unresolved": 1,
+            "invalid": 1,
+            "ambiguous": 1,
+        }
+        self.assertEqual(payload["resolution_status_counts"], expected_counts)
+        self.assertEqual(compact["resolution_status_counts"], expected_counts)
+        self.assertEqual(compact["status_counts"]["resolved"], 3)
+
     def test_batch_summary_does_not_review_fallback_only_file_download_warning(self):
         payload = {
             "results": [
@@ -617,6 +674,17 @@ class CliTest(unittest.TestCase):
             self.assertEqual(report_payload["artifacts"]["agent_report_output"], str(agent_report))
             self.assertEqual(report_payload["count"], 2)
             self.assertEqual(report_payload["status_counts"], {"resolved": 1, "unresolved": 1})
+            self.assertEqual(
+                report_payload["resolution_status_counts"],
+                {
+                    "resolved_public": 1,
+                    "resolved_partial": 0,
+                    "resolved_supplied": 0,
+                    "unresolved": 1,
+                    "invalid": 0,
+                    "ambiguous": 0,
+                },
+            )
             self.assertEqual(report_payload["resolution_quality_counts"], {"resolved_public": 1, "unresolved": 1})
             self.assertEqual(report_payload["unresolved_keys"], ["missing"])
             self.assertEqual(report_payload["review_needed_keys"], ["missing"])
@@ -825,9 +893,10 @@ class CliTest(unittest.TestCase):
         self.assertEqual(summary["report_output"], str(report))
         self.assertNotIn("results", summary)
         self.assertEqual(full_report["status_counts"], {"resolved": 1})
+        self.assertEqual(full_report["resolution_status_counts"]["resolved_public"], 1)
         self.assertIn("yada bibliography [1/1] ashkin1970", progress)
         self.assertIn("Acceleration and Trapping of Particles by Radiation Pressure", progress)
-        self.assertIn("yada bibliography done: 1 item; resolved=1; needs_review=0", progress)
+        self.assertIn("yada bibliography done: 1 item; resolved=1; needs_review=0; resolved_public=1", progress)
 
     def test_bibliography_markdown_needs_review(self):
         source = Path(__file__).with_name("_bibliography_review_sources.json")
@@ -859,9 +928,26 @@ class CliTest(unittest.TestCase):
             self.assertIn("Suggested actions:", cleaned)
             self.assertIn("Run Yada doctor.", cleaned)
             self.assertIn("**unresolved:** unresolved", cleaned)
+            self.assertEqual(result["status_counts"], {"resolved": 3, "unresolved": 1})
+            self.assertEqual(
+                result["resolution_status_counts"],
+                {
+                    "resolved_public": 1,
+                    "resolved_partial": 1,
+                    "resolved_supplied": 1,
+                    "unresolved": 1,
+                    "invalid": 0,
+                    "ambiguous": 0,
+                },
+            )
             self.assertEqual(result["resolution_quality_counts"]["resolved_supplied"], 1)
             self.assertEqual(result["resolution_quality_counts"]["resolved_partial"], 1)
             self.assertEqual(result["resolution_quality_counts"]["resolved_public"], 1)
+            compact = compact_bibliography_summary(result, report)
+            self.assertEqual(compact["status_counts"]["resolved"], 3)
+            self.assertEqual(compact["resolution_status_counts"]["resolved_public"], 1)
+            self.assertEqual(compact["resolution_status_counts"]["resolved_partial"], 1)
+            self.assertEqual(compact["resolution_status_counts"]["resolved_supplied"], 1)
             self.assertEqual(
                 result["warning_details_by_key"]["partial"][0]["code"],
                 "zotero_translation_server_not_configured",
