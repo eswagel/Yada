@@ -16,6 +16,16 @@ from .models import SourceInput
 from .web import WebMetadataResolver
 
 
+RESOLUTION_STATUS_KEYS = (
+    "resolved_public",
+    "resolved_partial",
+    "resolved_supplied",
+    "unresolved",
+    "invalid",
+    "ambiguous",
+)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     raw_argv = sys.argv[1:] if argv is None else argv
@@ -411,8 +421,18 @@ class BatchProgress:
     def complete_line(self, payload: dict) -> str:
         counts = ", ".join(f"{key}={value}" for key, value in sorted(payload.get("status_counts", {}).items()))
         review_count = len(payload.get("needs_review", []))
+        quality_counts = payload.get("resolution_status_counts") or payload.get("resolution_quality_counts", {})
+        resolved_quality_counts = ", ".join(
+            f"{key}={quality_counts[key]}"
+            for key in ("resolved_public", "resolved_partial", "resolved_supplied")
+            if quality_counts.get(key)
+        )
         counts_text = f"; {counts}" if counts else ""
-        return f"yada {self.label} done: {payload.get('count', 0)} item{'s' if payload.get('count') != 1 else ''}{counts_text}; needs_review={review_count}"
+        quality_text = f"; {resolved_quality_counts}" if resolved_quality_counts else ""
+        return (
+            f"yada {self.label} done: {payload.get('count', 0)} item{'s' if payload.get('count') != 1 else ''}"
+            f"{counts_text}; needs_review={review_count}{quality_text}"
+        )
 
 
 def progress_item_label(entry: dict, result: dict) -> str:
@@ -445,11 +465,14 @@ def add_batch_review_summary(payload: dict) -> None:
     fallback_warnings_by_key = {}
     fallback_warning_details_by_key = {}
     quality_counts: dict[str, int] = {}
+    resolution_status_counts = empty_resolution_status_counts()
     for result in payload["results"]:
         quality = resolution_quality(result)
         if quality:
             result["resolution_quality"] = quality
             quality_counts[quality] = quality_counts.get(quality, 0) + 1
+            if quality in resolution_status_counts:
+                resolution_status_counts[quality] += 1
         review_reasons = review_reasons_for(result)
         if review_reasons:
             identifier = result_identifier(result)
@@ -471,11 +494,16 @@ def add_batch_review_summary(payload: dict) -> None:
         if result.get("fallback_warning_details"):
             fallback_warning_details_by_key[result_identifier(result)] = result["fallback_warning_details"]
     payload["resolution_quality_counts"] = quality_counts
+    payload["resolution_status_counts"] = resolution_status_counts
     payload["needs_review"] = needs_review
     payload["warnings_by_key"] = warnings_by_key
     payload["warning_details_by_key"] = warning_details_by_key
     payload["fallback_warnings_by_key"] = fallback_warnings_by_key
     payload["fallback_warning_details_by_key"] = fallback_warning_details_by_key
+
+
+def empty_resolution_status_counts() -> dict[str, int]:
+    return {key: 0 for key in RESOLUTION_STATUS_KEYS}
 
 
 def resolution_quality(result: dict) -> str | None:
@@ -521,6 +549,7 @@ def compact_batch_summary(result: dict, output: str) -> dict:
         "status": result["status"],
         "output": output,
         "count": result["count"],
+        "resolution_status_counts": result.get("resolution_status_counts", empty_resolution_status_counts()),
         "status_counts": result["status_counts"],
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "needs_review": result.get("needs_review", []),

@@ -6,7 +6,7 @@ import shlex
 from pathlib import Path
 from typing import Callable
 
-from .cli import load_batch_entries, resolve_batch
+from .cli import empty_resolution_status_counts, load_batch_entries, resolve_batch
 
 
 def load_bibliography_entries(path: Path) -> list[dict]:
@@ -61,6 +61,7 @@ def build_bibliography(
         "style": style,
         "input": str(source_path),
         "count": batch["count"],
+        "resolution_status_counts": batch.get("resolution_status_counts", empty_resolution_status_counts()),
         "status_counts": batch["status_counts"],
         "resolution_quality_counts": batch.get("resolution_quality_counts", {}),
         "needs_review": batch.get("needs_review", []),
@@ -109,6 +110,7 @@ def agent_bibliography_report(result: dict) -> dict:
         "count": result["count"],
         "resolved_count": result.get("resolved_count", 0),
         "unresolved_count": result.get("unresolved_count", 0),
+        "resolution_status_counts": result.get("resolution_status_counts", empty_resolution_status_counts()),
         "status_counts": result["status_counts"],
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "unresolved_keys": unresolved_keys(result.get("results", [])),
@@ -132,6 +134,7 @@ def compact_bibliography_summary(result: dict, report_output: Path | None, agent
         "bibtex_output": result.get("bibtex_output"),
         "rerun_command": result.get("rerun_command"),
         "count": result["count"],
+        "resolution_status_counts": result.get("resolution_status_counts", empty_resolution_status_counts()),
         "status_counts": result["status_counts"],
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "needs_review": result.get("needs_review", []),
