@@ -6,7 +6,7 @@ import shlex
 from pathlib import Path
 from typing import Callable
 
-from .cli import load_batch_entries, resolve_batch
+from .cli import load_batch_entries, resolve_batch, sorted_warning_details, warning_priority
 
 
 def load_bibliography_entries(path: Path) -> list[dict]:
@@ -64,6 +64,7 @@ def build_bibliography(
         "status_counts": batch["status_counts"],
         "resolution_quality_counts": batch.get("resolution_quality_counts", {}),
         "needs_review": batch.get("needs_review", []),
+        "high_risk_review_keys": batch.get("high_risk_review_keys", []),
         "warnings_by_key": batch.get("warnings_by_key", {}),
         "warning_details_by_key": batch.get("warning_details_by_key", {}),
         "bibtex_quality": bibtex_quality,
@@ -113,6 +114,7 @@ def agent_bibliography_report(result: dict) -> dict:
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "unresolved_keys": unresolved_keys(result.get("results", [])),
         "review_needed_keys": [str(item.get("key")) for item in result.get("needs_review", []) if item.get("key") is not None],
+        "high_risk_review_keys": result.get("high_risk_review_keys", []),
         "warnings_by_key": result.get("warnings_by_key", {}),
         "warning_details_by_key": result.get("warning_details_by_key", {}),
         "bibtex_quality": result.get("bibtex_quality", empty_bibtex_quality_report()),
@@ -135,6 +137,7 @@ def compact_bibliography_summary(result: dict, report_output: Path | None, agent
         "status_counts": result["status_counts"],
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "needs_review": result.get("needs_review", []),
+        "high_risk_review_keys": result.get("high_risk_review_keys", []),
         "warnings_by_key": result.get("warnings_by_key", {}),
         "warning_details_by_key": result.get("warning_details_by_key", {}),
         "bibtex_quality": result.get("bibtex_quality", empty_bibtex_quality_report()),
@@ -218,6 +221,8 @@ def needs_review_markdown(needs_review: list[dict], warnings_by_key: dict, warni
         quality = item.get("resolution_quality")
         reasons = [review_reason_label(reason) for reason in item.get("reasons", [])]
         summary = ", ".join(reasons) if reasons else "review required"
+        if item.get("priority_review") == "high":
+            summary = f"High-risk review: {summary}"
         line = f"- **{key}:** {summary}"
         details = []
         if status:
@@ -228,13 +233,16 @@ def needs_review_markdown(needs_review: list[dict], warnings_by_key: dict, warni
             line += f" ({'; '.join(details)})"
         lines.append(line)
         rendered_warning_messages = set()
-        for warning_detail in warning_details_by_key.get(key, []):
+        for warning_detail in sorted_warning_details(warning_details_by_key.get(key, [])):
             if not isinstance(warning_detail, dict):
                 continue
             message = str(warning_detail.get("message") or "").strip()
             code = str(warning_detail.get("code") or "warning").strip()
+            severity = str(warning_detail.get("severity") or "").strip()
             rendered_warning_messages.add(message)
-            lines.append(f"  - Warning `{code}`: {message or code}")
+            label = "High-risk warning" if warning_priority(warning_detail) >= 100 else "Warning"
+            severity_text = f" ({severity})" if severity else ""
+            lines.append(f"  - {label} `{code}`{severity_text}: {message or code}")
             actions = warning_detail.get("suggested_actions") or []
             if actions:
                 lines.append("    Suggested actions:")
@@ -302,6 +310,9 @@ def bibliography_bibtex(
     review_by_key = review_items_by_key(needs_review or [])
     quality_by_key = (bibtex_quality or {}).get("findings_by_key", {})
     entries = []
+    high_risk_summary = bibtex_high_risk_review_summary(needs_review or [], warning_details_by_key or {})
+    if high_risk_summary:
+        entries.append(high_risk_summary)
     for result in results:
         if not result.get("bibtex"):
             continue
@@ -328,7 +339,7 @@ def bibtex_unresolved_summary(needs_review: list[dict], warnings_by_key: dict, w
         return ""
 
     lines = ["% Yada unresolved/review summary:"]
-    for item in needs_review:
+    for item in sorted_needs_review_for_display(needs_review):
         key = str(item.get("key") or item.get("index") or "unknown")
         status = item.get("status") or "unknown"
         quality = item.get("resolution_quality")
@@ -338,14 +349,33 @@ def bibtex_unresolved_summary(needs_review: list[dict], warnings_by_key: dict, w
             details.append(f"quality={quality}")
         if reasons:
             details.append(f"reasons={', '.join(reasons)}")
-        lines.append(f"% - {bibtex_comment_text(key)}: {bibtex_comment_text('; '.join(details))}")
+        prefix = "HIGH-RISK " if item.get("priority_review") == "high" else ""
+        lines.append(f"% - {prefix}{bibtex_comment_text(key)}: {bibtex_comment_text('; '.join(details))}")
         for warning in warnings_by_key.get(key, []):
             lines.append(f"%   warning: {bibtex_comment_text(str(warning))}")
-        for warning_detail in warning_details_by_key.get(key, []):
+        for warning_detail in sorted_warning_details(warning_details_by_key.get(key, [])):
             if isinstance(warning_detail, dict):
                 code = warning_detail.get("code") or "warning"
                 message = warning_detail.get("message") or code
-                lines.append(f"%   warning {bibtex_comment_text(str(code))}: {bibtex_comment_text(str(message))}")
+                label = "HIGH-RISK warning" if warning_priority(warning_detail) >= 100 else "warning"
+                lines.append(f"%   {label} {bibtex_comment_text(str(code))}: {bibtex_comment_text(str(message))}")
+    return "\n".join(lines)
+
+
+def bibtex_high_risk_review_summary(needs_review: list[dict], warning_details_by_key: dict) -> str:
+    high_risk_items = [item for item in needs_review if item.get("priority_review") == "high"]
+    if not high_risk_items:
+        return ""
+
+    lines = ["% Yada high-risk review summary:"]
+    for item in high_risk_items:
+        key = str(item.get("key") or item.get("index") or "unknown")
+        for warning_detail in sorted_warning_details(warning_details_by_key.get(key, [])):
+            if not isinstance(warning_detail, dict) or warning_priority(warning_detail) < 100:
+                continue
+            code = warning_detail.get("code") or "warning"
+            message = warning_detail.get("message") or code
+            lines.append(f"% - {bibtex_comment_text(key)} HIGH-RISK warning {bibtex_comment_text(str(code))}: {bibtex_comment_text(str(message))}")
     return "\n".join(lines)
 
 
@@ -389,7 +419,19 @@ def bibtex_review_reasons(
     quality_by_key: dict,
 ) -> list[str]:
     key = result_key(result)
-    reasons = []
+    warning_details = sorted_warning_details(result.get("warning_details") or warning_details_by_key.get(key, []))
+    high_warning_reasons = []
+    routine_warning_reasons = []
+    for detail in warning_details:
+        if not isinstance(detail, dict):
+            continue
+        code = str(detail.get("code") or "warning")
+        if warning_priority(detail) >= 100:
+            high_warning_reasons.append(f"HIGH-RISK warning {code}")
+        else:
+            routine_warning_reasons.append(f"warning {code}")
+
+    reasons = [*high_warning_reasons]
     quality = result.get("resolution_quality") or review_item.get("resolution_quality")
     if quality in {"resolved_partial", "resolved_supplied"}:
         reasons.append(str(quality))
@@ -404,11 +446,8 @@ def bibtex_review_reasons(
         reasons.append("missing author")
     if not result.get("year"):
         reasons.append("missing year")
-    warning_details = result.get("warning_details") or warning_details_by_key.get(key, [])
-    warning_codes = [str(detail.get("code") or "warning") for detail in warning_details if isinstance(detail, dict)]
-    for code in warning_codes:
-        reasons.append(f"warning {code}")
-    if (result.get("warnings") or warnings_by_key.get(key)) and not warning_codes:
+    reasons.extend(routine_warning_reasons)
+    if (result.get("warnings") or warnings_by_key.get(key)) and not warning_details:
         reasons.append("warnings")
     for finding in quality_by_key.get(key, []):
         if isinstance(finding, dict) and finding.get("code"):
@@ -428,7 +467,7 @@ def bibtex_quality_summary_comments(bibtex_quality: dict) -> str:
 def bibtex_review_actions(result: dict, warning_details_by_key: dict) -> list[str]:
     key = result_key(result)
     actions = []
-    for detail in result.get("warning_details") or warning_details_by_key.get(key, []):
+    for detail in sorted_warning_details(result.get("warning_details") or warning_details_by_key.get(key, [])):
         if not isinstance(detail, dict):
             continue
         for action in detail.get("suggested_actions") or []:
@@ -451,6 +490,10 @@ def dedupe_preserving_order(values: list[str]) -> list[str]:
             deduped.append(value)
             seen.add(value)
     return deduped
+
+
+def sorted_needs_review_for_display(needs_review: list[dict]) -> list[dict]:
+    return sorted(needs_review, key=lambda item: 0 if item.get("priority_review") == "high" else 1)
 
 
 def empty_bibtex_quality_report() -> dict:

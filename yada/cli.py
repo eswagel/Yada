@@ -444,34 +444,40 @@ def add_batch_review_summary(payload: dict) -> None:
     warning_details_by_key = {}
     fallback_warnings_by_key = {}
     fallback_warning_details_by_key = {}
+    high_risk_review_keys = []
     quality_counts: dict[str, int] = {}
     for result in payload["results"]:
+        normalize_warning_details(result)
         quality = resolution_quality(result)
         if quality:
             result["resolution_quality"] = quality
             quality_counts[quality] = quality_counts.get(quality, 0) + 1
         review_reasons = review_reasons_for(result)
+        priority_review = priority_review_for(result)
         if review_reasons:
             identifier = result_identifier(result)
-            needs_review.append(
-                {
-                    "key": identifier,
-                    "index": result.get("index"),
-                    "status": result.get("status"),
-                    "resolution_quality": quality,
-                    "reasons": review_reasons,
-                }
-            )
+            review_item = {
+                "key": identifier,
+                "index": result.get("index"),
+                "status": result.get("status"),
+                "resolution_quality": quality,
+                "reasons": review_reasons,
+            }
+            if priority_review:
+                review_item["priority_review"] = priority_review
+                high_risk_review_keys.append(identifier)
+            needs_review.append(review_item)
         if result.get("warnings"):
             warnings_by_key[result_identifier(result)] = result["warnings"]
         if result.get("warning_details"):
-            warning_details_by_key[result_identifier(result)] = result["warning_details"]
+            warning_details_by_key[result_identifier(result)] = sorted_warning_details(result["warning_details"])
         if result.get("fallback_warnings"):
             fallback_warnings_by_key[result_identifier(result)] = result["fallback_warnings"]
         if result.get("fallback_warning_details"):
-            fallback_warning_details_by_key[result_identifier(result)] = result["fallback_warning_details"]
+            fallback_warning_details_by_key[result_identifier(result)] = sorted_warning_details(result["fallback_warning_details"])
     payload["resolution_quality_counts"] = quality_counts
-    payload["needs_review"] = needs_review
+    payload["needs_review"] = sorted_needs_review(needs_review)
+    payload["high_risk_review_keys"] = dedupe_preserving_order(high_risk_review_keys)
     payload["warnings_by_key"] = warnings_by_key
     payload["warning_details_by_key"] = warning_details_by_key
     payload["fallback_warnings_by_key"] = fallback_warnings_by_key
@@ -509,6 +515,67 @@ def review_reasons_for(result: dict) -> list[str]:
     return reasons
 
 
+def normalize_warning_details(result: dict) -> None:
+    for field in ("warning_details", "fallback_warning_details"):
+        if result.get(field):
+            result[field] = sorted_warning_details(result[field])
+
+
+def sorted_warning_details(details: list) -> list:
+    enriched = [warning_detail_with_priority(detail) for detail in details]
+    return sorted(enriched, key=lambda detail: -warning_priority(detail))
+
+
+def warning_detail_with_priority(detail: object) -> object:
+    if not isinstance(detail, dict):
+        return detail
+    enriched = dict(detail)
+    severity, priority = warning_severity_and_priority(str(enriched.get("code") or "warning"))
+    enriched.setdefault("severity", severity)
+    enriched.setdefault("priority", priority)
+    return enriched
+
+
+def warning_severity_and_priority(code: str) -> tuple[str, int]:
+    if code in {"metadata_conflict", "identifier_lookup_failed", "non_record_platform_page"}:
+        return "high", 100
+    if code in {"supplied_metadata_field_fill", "unsupported_source_type"}:
+        return "low", 10
+    return "medium", 50
+
+
+def warning_priority(detail: object) -> int:
+    if not isinstance(detail, dict):
+        return 0
+    priority = detail.get("priority")
+    if isinstance(priority, int):
+        return priority
+    if isinstance(priority, str) and priority.isdigit():
+        return int(priority)
+    return warning_severity_and_priority(str(detail.get("code") or "warning"))[1]
+
+
+def priority_review_for(result: dict) -> str | None:
+    for detail in result.get("warning_details") or []:
+        if warning_priority(detail) >= 100:
+            return "high"
+    return None
+
+
+def sorted_needs_review(needs_review: list[dict]) -> list[dict]:
+    return sorted(needs_review, key=lambda item: 0 if item.get("priority_review") == "high" else 1)
+
+
+def dedupe_preserving_order(values: list[str]) -> list[str]:
+    seen = set()
+    deduped = []
+    for value in values:
+        if value not in seen:
+            deduped.append(value)
+            seen.add(value)
+    return deduped
+
+
 def result_identifier(result: dict) -> str:
     for key in ("key", "citation_key"):
         if result.get(key):
@@ -524,6 +591,7 @@ def compact_batch_summary(result: dict, output: str) -> dict:
         "status_counts": result["status_counts"],
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "needs_review": result.get("needs_review", []),
+        "high_risk_review_keys": result.get("high_risk_review_keys", []),
         "warnings_by_key": result.get("warnings_by_key", {}),
         "warning_details_by_key": result.get("warning_details_by_key", {}),
         "fallback_warnings_by_key": result.get("fallback_warnings_by_key", {}),
