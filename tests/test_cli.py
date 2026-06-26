@@ -533,6 +533,23 @@ class CliTest(unittest.TestCase):
             self.assertNotIn("results", payload)
             self.assertIn("@article{ashkin1970", bibtex.read_text(encoding="utf-8"))
             self.assertEqual(
+                payload["agent_summary"],
+                {
+                    "entries_written": 1,
+                    "unresolved_keys": [],
+                    "review_needed_keys": [],
+                    "high_risk_review_keys": [],
+                    "lower_risk_review_count": 0,
+                    "artifacts": {
+                        "markdown_output": None,
+                        "bibtex_output": str(bibtex),
+                        "report_output": None,
+                        "agent_report_output": None,
+                    },
+                    "bibtex_quality_status": "ok",
+                },
+            )
+            self.assertEqual(
                 payload["rerun_command"],
                 shlex.join(["yada", "bibliography", str(source), "--style", "apa", "--bibtex-output", str(bibtex)]),
             )
@@ -572,6 +589,13 @@ class CliTest(unittest.TestCase):
             self.assertIn("@article{ashkin1970", references_bib)
             self.assertIn("% Yada unresolved/review summary:", references_bib)
             self.assertIn("% - missing: status=unresolved; quality=unresolved; reasons=unresolved", references_bib)
+            self.assertEqual(payload["agent_summary"]["entries_written"], 1)
+            self.assertEqual(payload["agent_summary"]["unresolved_keys"], ["missing"])
+            self.assertEqual(payload["agent_summary"]["review_needed_keys"], ["missing"])
+            self.assertEqual(payload["agent_summary"]["high_risk_review_keys"], ["missing"])
+            self.assertEqual(payload["agent_summary"]["lower_risk_review_count"], 0)
+            self.assertEqual(payload["agent_summary"]["artifacts"]["bibtex_output"], str(bibtex))
+            self.assertEqual(payload["agent_summary"]["bibtex_quality_status"], "ok")
         finally:
             for path in (source, markdown, bibtex, report):
                 if path.exists():
