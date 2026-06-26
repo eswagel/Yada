@@ -691,12 +691,18 @@ class CliTest(unittest.TestCase):
             self.assertFalse(report.exists())
             self.assertNotIn("results", payload)
             self.assertIn("@article{ashkin1970", bibtex.read_text(encoding="utf-8"))
+            self.assertEqual(payload["source_count"], 1)
+            self.assertEqual(payload["entries_written"], 1)
+            self.assertEqual(payload["unresolved_count"], 0)
             self.assertEqual(
                 payload["agent_summary"],
                 {
+                    "source_count": 1,
                     "entries_written": 1,
+                    "unresolved_count": 0,
                     "unresolved_keys": [],
                     "review_needed_keys": [],
+                    "review_reasons_by_key": {},
                     "high_risk_warning_keys": [],
                     "bibtex_quality_keys": [],
                     "attention_keys": [],
@@ -751,9 +757,15 @@ class CliTest(unittest.TestCase):
             self.assertIn("@article{ashkin1970", references_bib)
             self.assertIn("% Yada unresolved/review summary:", references_bib)
             self.assertIn("% - missing: status=unresolved; quality=unresolved; reasons=unresolved", references_bib)
+            self.assertEqual(payload["source_count"], 2)
+            self.assertEqual(payload["entries_written"], 1)
+            self.assertEqual(payload["unresolved_count"], 1)
+            self.assertEqual(payload["agent_summary"]["source_count"], 2)
             self.assertEqual(payload["agent_summary"]["entries_written"], 1)
+            self.assertEqual(payload["agent_summary"]["unresolved_count"], 1)
             self.assertEqual(payload["agent_summary"]["unresolved_keys"], ["missing"])
             self.assertEqual(payload["agent_summary"]["review_needed_keys"], ["missing"])
+            self.assertEqual(payload["agent_summary"]["review_reasons_by_key"], {"missing": ["unresolved"]})
             self.assertEqual(payload["agent_summary"]["high_risk_warning_keys"], [])
             self.assertEqual(payload["agent_summary"]["bibtex_quality_keys"], [])
             self.assertEqual(payload["agent_summary"]["attention_keys"], ["missing"])
@@ -804,6 +816,9 @@ class CliTest(unittest.TestCase):
             self.assertEqual(report_payload["artifacts"]["bibtex_output"], str(bibtex))
             self.assertEqual(report_payload["artifacts"]["agent_report_output"], str(agent_report))
             self.assertEqual(report_payload["count"], 2)
+            self.assertEqual(report_payload["source_count"], 2)
+            self.assertEqual(report_payload["entries_written"], 1)
+            self.assertEqual(report_payload["unresolved_count"], 1)
             self.assertEqual(report_payload["status_counts"], {"resolved": 1, "unresolved": 1})
             self.assertEqual(
                 report_payload["resolution_status_counts"],
@@ -819,6 +834,7 @@ class CliTest(unittest.TestCase):
             self.assertEqual(report_payload["resolution_quality_counts"], {"resolved_public": 1, "unresolved": 1})
             self.assertEqual(report_payload["unresolved_keys"], ["missing"])
             self.assertEqual(report_payload["review_needed_keys"], ["missing"])
+            self.assertEqual(report_payload["review_reasons_by_key"], {"missing": ["unresolved"]})
             self.assertEqual(report_payload["warnings_by_key"], {})
         finally:
             for path in (source, bibtex, agent_report):
@@ -1129,8 +1145,18 @@ class CliTest(unittest.TestCase):
 
             self.assertEqual(result["high_risk_review_keys"], ["wrong-doi"])
             self.assertEqual(result["high_risk_warning_keys"], ["wrong-doi"])
+            self.assertEqual(compact["source_count"], 2)
+            self.assertEqual(compact["entries_written"], 2)
+            self.assertEqual(compact["unresolved_count"], 0)
             self.assertEqual(compact["agent_summary"]["high_risk_warning_keys"], ["wrong-doi"])
             self.assertEqual(compact["agent_summary"]["attention_keys"], ["wrong-doi", "routine"])
+            self.assertEqual(
+                compact["agent_summary"]["review_reasons_by_key"],
+                {
+                    "wrong-doi": ["partial metadata", "metadata conflict", "supplied metadata fill"],
+                    "routine": ["partial metadata", "supplied metadata fill"],
+                },
+            )
             self.assertNotIn("high_risk_review_keys", compact["agent_summary"])
             self.assertLess(cleaned.index("**wrong-doi:**"), cleaned.index("**routine:**"))
             self.assertIn("High-risk review: warnings", cleaned)
@@ -1212,6 +1238,15 @@ class CliTest(unittest.TestCase):
             self.assertNotIn("affected_keys", compact["bibtex_quality"])
             self.assertEqual(compact["agent_summary"]["bibtex_quality_keys"], ["broken", "first", "mojibake", "second"])
             self.assertEqual(compact["agent_summary"]["attention_keys"], ["broken", "first", "mojibake", "second"])
+            self.assertEqual(
+                compact["agent_summary"]["review_reasons_by_key"],
+                {
+                    "broken": ["invalid BibTeX"],
+                    "first": ["missing BibTeX field", "duplicate BibTeX key"],
+                    "mojibake": ["encoding artifact"],
+                    "second": ["duplicate BibTeX key"],
+                },
+            )
             self.assertNotIn("results", compact)
             self.assertIn("first", summary["findings_by_key"])
             self.assertIn("second", summary["findings_by_key"])

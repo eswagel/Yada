@@ -40,6 +40,7 @@ def build_bibliography(
     preserve_bibliography_fields(batch["results"], entries)
     resolved = [item for item in batch["results"] if item.get("status") == "resolved"]
     unresolved = [item for item in batch["results"] if item.get("status") != "resolved"]
+    entries_written = sum(1 for item in resolved if item.get("bibtex")) if bibtex_output else 0
     bibtex_quality = check_bibtex_quality(resolved)
     markdown = bibliography_markdown(
         batch["results"],
@@ -69,6 +70,7 @@ def build_bibliography(
         "style": style,
         "input": str(source_path),
         "count": batch["count"],
+        "source_count": batch["count"],
         "resolution_status_counts": batch.get("resolution_status_counts", empty_resolution_status_counts()),
         "status_counts": batch["status_counts"],
         "resolution_quality_counts": batch.get("resolution_quality_counts", {}),
@@ -92,6 +94,7 @@ def build_bibliography(
             translation_server_url=translation_server_url,
         ),
         "resolved_count": len(resolved),
+        "entries_written": entries_written,
         "unresolved_count": len(unresolved),
         "results": batch["results"],
     }
@@ -118,13 +121,16 @@ def agent_bibliography_report(result: dict) -> dict:
             "agent_report_output": result.get("agent_report_output"),
         },
         "count": result["count"],
+        "source_count": result.get("source_count", result["count"]),
         "resolved_count": result.get("resolved_count", 0),
+        "entries_written": bibliography_entries_written(result),
         "unresolved_count": result.get("unresolved_count", 0),
         "resolution_status_counts": result.get("resolution_status_counts", empty_resolution_status_counts()),
         "status_counts": result["status_counts"],
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "unresolved_keys": unresolved_keys(result.get("results", [])),
         "review_needed_keys": [str(item.get("key")) for item in result.get("needs_review", []) if item.get("key") is not None],
+        "review_reasons_by_key": review_reasons_by_key(result),
         "high_risk_warning_keys": result.get(
             "high_risk_warning_keys",
             result.get("high_risk_review_keys", []),
@@ -139,6 +145,14 @@ def unresolved_keys(results: list[dict]) -> list[str]:
     return [result_key(result) for result in results if result.get("status") != "resolved"]
 
 
+def bibliography_entries_written(result: dict) -> int:
+    if not result.get("bibtex_output"):
+        return 0
+    if "entries_written" in result:
+        return int(result.get("entries_written") or 0)
+    return sum(1 for item in result.get("results", []) if item.get("bibtex"))
+
+
 def compact_bibliography_summary(result: dict, report_output: Path | None, agent_report_output: Path | None = None) -> dict:
     return {
         "status": result["status"],
@@ -148,6 +162,9 @@ def compact_bibliography_summary(result: dict, report_output: Path | None, agent
         "bibtex_output": result.get("bibtex_output"),
         "rerun_command": result.get("rerun_command"),
         "count": result["count"],
+        "source_count": result.get("source_count", result["count"]),
+        "entries_written": bibliography_entries_written(result),
+        "unresolved_count": result.get("unresolved_count", 0),
         "resolution_status_counts": result.get("resolution_status_counts", empty_resolution_status_counts()),
         "status_counts": result["status_counts"],
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
@@ -175,9 +192,12 @@ def agent_bibliography_summary(result: dict) -> dict:
     high_attention_key_set = set(unresolved) | set(high_risk_warning_keys) | set(bibtex_quality_keys)
     lower_risk_review_keys = [key for key in review_needed_keys if key not in high_attention_key_set]
     return {
-        "entries_written": result.get("resolved_count", 0) if result.get("bibtex_output") else 0,
+        "source_count": result.get("source_count", result.get("count", 0)),
+        "entries_written": bibliography_entries_written(result),
+        "unresolved_count": result.get("unresolved_count", len(unresolved)),
         "unresolved_keys": unresolved,
         "review_needed_keys": review_needed_keys,
+        "review_reasons_by_key": review_reasons_by_key(result),
         "high_risk_warning_keys": high_risk_warning_keys,
         "bibtex_quality_keys": bibtex_quality_keys,
         "attention_keys": attention_keys,
@@ -199,6 +219,104 @@ def compact_bibtex_quality_summary(bibtex_quality: dict) -> dict:
         "finding_count": len(bibtex_quality.get("findings", [])),
         "affected_key_count": len(bibtex_quality.get("affected_keys", [])),
     }
+
+
+def review_reasons_by_key(result: dict) -> dict[str, list[str]]:
+    reasons_by_key: dict[str, list[str]] = {}
+    result_by_key = {result_key(item): item for item in result.get("results", [])}
+
+    for item in result.get("needs_review", []):
+        key = str(item.get("key") or item.get("index") or "unknown")
+        if status := item.get("status"):
+            if status != "resolved":
+                add_review_reason(reasons_by_key, key, compact_review_reason_label(status))
+        if quality := item.get("resolution_quality"):
+            if quality in {"resolved_partial", "resolved_supplied"}:
+                add_review_reason(reasons_by_key, key, compact_review_reason_label(quality))
+        for reason in item.get("reasons", []):
+            label = compact_review_reason_label(reason)
+            if label != "warning":
+                add_review_reason(reasons_by_key, key, label)
+
+    warning_keys = set(result.get("warnings_by_key", {})) | set(result.get("warning_details_by_key", {}))
+    for key in warning_keys:
+        key = str(key)
+        details = result.get("warning_details_by_key", {}).get(key, [])
+        if details:
+            for detail in sorted_warning_details(details):
+                if isinstance(detail, dict):
+                    add_review_reason(reasons_by_key, key, compact_warning_reason_label(detail.get("code")))
+                else:
+                    add_review_reason(reasons_by_key, key, "warning")
+        elif result.get("warnings_by_key", {}).get(key):
+            add_review_reason(reasons_by_key, key, "warning")
+
+    for key, findings in result.get("bibtex_quality", {}).get("findings_by_key", {}).items():
+        for finding in findings:
+            if isinstance(finding, dict):
+                add_review_reason(reasons_by_key, str(key), compact_bibtex_quality_label(finding.get("code")))
+
+    for key, item in result_by_key.items():
+        if item.get("status") != "resolved":
+            add_review_reason(reasons_by_key, key, compact_review_reason_label(item.get("status") or "unresolved"))
+
+    ordered_keys = dedupe_preserving_order(
+        [
+            *unresolved_keys(result.get("results", [])),
+            *[str(key) for key in result.get("high_risk_warning_keys", result.get("high_risk_review_keys", []))],
+            *[str(key) for key in result.get("bibtex_quality", {}).get("affected_keys", [])],
+            *[str(item.get("key")) for item in result.get("needs_review", []) if item.get("key") is not None],
+            *reasons_by_key.keys(),
+        ]
+    )
+    return {key: reasons_by_key[key] for key in ordered_keys if key in reasons_by_key}
+
+
+def add_review_reason(reasons_by_key: dict[str, list[str]], key: str, reason: str) -> None:
+    if not reason:
+        return
+    reasons = reasons_by_key.setdefault(key, [])
+    if reason not in reasons:
+        reasons.append(reason)
+
+
+def compact_review_reason_label(reason: object) -> str:
+    labels = {
+        "ambiguous": "ambiguous",
+        "invalid": "invalid",
+        "unresolved": "unresolved",
+        "resolved_partial": "partial metadata",
+        "resolved_supplied": "supplied metadata only",
+        "supplied_metadata": "supplied metadata only",
+        "missing_authors": "missing author",
+        "missing_year": "missing year",
+        "warnings": "warning",
+    }
+    return labels.get(str(reason), str(reason).replace("_", " "))
+
+
+def compact_warning_reason_label(code: object) -> str:
+    labels = {
+        "metadata_conflict": "metadata conflict",
+        "identifier_lookup_failed": "identifier lookup failed",
+        "non_record_platform_page": "non-record page",
+        "file_download_url_not_canonical": "file/download URL",
+        "supplied_metadata_field_fill": "supplied metadata fill",
+        "translation_server_failed": "Zotero lookup failed",
+        "zotero_translation_server_not_configured": "Zotero not configured",
+        "unsupported_source_type": "unsupported source type",
+    }
+    return labels.get(str(code), str(code).replace("_", " "))
+
+
+def compact_bibtex_quality_label(code: object) -> str:
+    labels = {
+        "bibtex_duplicate_key": "duplicate BibTeX key",
+        "bibtex_missing_important_field": "missing BibTeX field",
+        "bibtex_mojibake_suspected": "encoding artifact",
+        "bibtex_structure_invalid": "invalid BibTeX",
+    }
+    return labels.get(str(code), str(code).replace("_", " "))
 
 
 def high_risk_needs_review_keys(needs_review: list[dict]) -> list[str]:
