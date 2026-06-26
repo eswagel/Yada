@@ -4,7 +4,7 @@ import os
 import unittest
 from pathlib import Path
 
-from yada_yada.cli import check_draft, main
+from yada.cli import check_draft, main
 
 
 class CliTest(unittest.TestCase):

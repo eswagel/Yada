@@ -552,10 +552,10 @@ def normalize_author_name(name: str) -> str:
 
 def default_cache_dir() -> Path:
     if local_app_data := os.environ.get("LOCALAPPDATA"):
-        return Path(local_app_data) / "YadaYada" / "cache"
+        return Path(local_app_data) / "Yada" / "cache"
     if xdg_cache := os.environ.get("XDG_CACHE_HOME"):
-        return Path(xdg_cache) / "yada-yada"
-    return Path.home() / ".cache" / "yada-yada"
+        return Path(xdg_cache) / "yada"
+    return Path.home() / ".cache" / "yada"
 
 
 def apply_key_override(result: dict[str, Any], key: str) -> None:

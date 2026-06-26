@@ -1,6 +1,6 @@
-# Yada Yada
+# Yada
 
-Yada Yada is a small citation plumbing layer for AI agents. The point is to stop agents from hand-writing citations when public metadata services can resolve and format source details.
+Yada is a small citation plumbing layer for AI agents. The point is to stop agents from hand-writing citations when public metadata services can resolve and format source details.
 
 The current prototype provides:
 
@@ -33,7 +33,7 @@ Windows:
 macOS/Linux:
 
 ```sh
-./yada cite --url "https://opg.optica.org/oe/fulltext.cfm?uri=oe-29-23-37525"
+./bin/yada cite --url "https://opg.optica.org/oe/fulltext.cfm?uri=oe-29-23-37525"
 ```
 
 No runtime dependencies are required beyond Python 3.10+ for the current prototype.
@@ -67,8 +67,8 @@ Useful flags:
 
 The default cache lives outside the working repository:
 
-- Windows: `%LOCALAPPDATA%\YadaYada\cache`
-- macOS/Linux: `$XDG_CACHE_HOME/yada-yada` or `~/.cache/yada-yada`
+- Windows: `%LOCALAPPDATA%\Yada\cache`
+- macOS/Linux: `$XDG_CACHE_HOME/yada` or `~/.cache/yada`
 
 ## Demo mode
 
@@ -80,7 +80,7 @@ Demo mode uses offline fixtures. Live citation work should use normal mode.
 
 ## Draft placeholder check
 
-Yada Yada can scan markdown or text drafts for structured citation placeholders:
+Yada can scan markdown or text drafts for structured citation placeholders:
 
 ```powershell
 yada check draft.md
@@ -96,7 +96,7 @@ The current command only reports placeholders. Replacement is intentionally left
 
 ## Agent contract
 
-Agents should call Yada Yada instead of formatting citations themselves.
+Agents should call Yada instead of formatting citations themselves.
 
 Preferred flow:
 

@@ -1,4 +1,4 @@
-"""Yada Yada citation-resolution toolkit."""
+"""Yada citation-resolution toolkit."""
 
 __all__ = ["__version__"]
 

@@ -533,11 +533,11 @@ def _year_from_date(value: str | None) -> str | None:
 
 def _default_cache_dir() -> Path:
     if local_app_data := os.environ.get("LOCALAPPDATA"):
-        return Path(local_app_data) / "YadaYada" / "cache"
+        return Path(local_app_data) / "Yada" / "cache"
     if xdg_cache := os.environ.get("XDG_CACHE_HOME"):
-        return Path(xdg_cache) / "yada-yada"
-    return Path.home() / ".cache" / "yada-yada"
+        return Path(xdg_cache) / "yada"
+    return Path.home() / ".cache" / "yada"
 
 
 def _user_agent() -> str:
-    return "YadaYada/0.1 (https://github.com/local/yada-yada; mailto:none@example.com)"
+    return "Yada/0.1 (https://github.com/local/yada; mailto:none@example.com)"

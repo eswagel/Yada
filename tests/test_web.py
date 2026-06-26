@@ -1,6 +1,6 @@
 import unittest
 
-from yada_yada.web import (
+from yada.web import (
     WebMetadataResolver,
     _arxiv_id_from_text,
     _item_from_arxiv,

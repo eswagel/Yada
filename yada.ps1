@@ -1,2 +1,2 @@
-python -m yada_yada.cli @args
+python -m yada.cli @args
 

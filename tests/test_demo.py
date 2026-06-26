@@ -1,7 +1,7 @@
 import unittest
 
-from yada_yada.demo import DemoResolver
-from yada_yada.models import SourceInput
+from yada.demo import DemoResolver
+from yada.models import SourceInput
 
 
 class DemoResolverTest(unittest.TestCase):

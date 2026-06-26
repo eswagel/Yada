@@ -1,3 +1,3 @@
 @echo off
-python -m yada_yada.cli %*
+python -m yada.cli %*
 

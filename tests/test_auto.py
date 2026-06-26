@@ -1,7 +1,7 @@
 import unittest
 
-from yada_yada.auto import AutoResolver
-from yada_yada.models import SourceInput, ResolvedItem, resolved_response, unresolved_response
+from yada.auto import AutoResolver
+from yada.models import SourceInput, ResolvedItem, resolved_response, unresolved_response
 
 
 class StubWebResolver:
