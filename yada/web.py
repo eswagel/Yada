@@ -1143,11 +1143,19 @@ def _metadata_merge_field_records(
         else:
             continue
 
+        comparison: dict[str, Any] | None = None
+        if public_value not in (None, "", []) and supplied_value not in (None, "", []):
+            comparison = _metadata_match_details(field, public_value, supplied_value)
+            record["match"] = comparison["match"]
+            record["match_confidence"] = comparison["confidence"]
+            record["match_details"] = comparison["details"]
+
         if (
             field in _IMPORTANT_MISMATCH_FIELDS
             and public_value not in (None, "", [])
             and supplied_value not in (None, "", [])
-            and not _metadata_values_match(field, public_value, supplied_value)
+            and comparison
+            and not comparison["match"]
         ):
             record["mismatch"] = True
         records.append(record)
@@ -1155,21 +1163,202 @@ def _metadata_merge_field_records(
 
 
 def _metadata_values_match(field: str, public_value: Any, supplied_value: Any) -> bool:
+    return _metadata_match_details(field, public_value, supplied_value)["match"]
+
+
+def _metadata_match_details(field: str, public_value: Any, supplied_value: Any) -> dict[str, Any]:
+    if field == "title":
+        return _title_match_details(public_value, supplied_value)
     if field == "authors":
-        return _normalize_author_list(public_value) == _normalize_author_list(supplied_value)
-    return _normalize_metadata_scalar(public_value) == _normalize_metadata_scalar(supplied_value)
+        return _author_list_match_details(public_value, supplied_value)
+    if field == "container":
+        return _container_match_details(public_value, supplied_value)
+
+    public_normalized = _normalize_metadata_scalar(public_value)
+    supplied_normalized = _normalize_metadata_scalar(supplied_value)
+    match = public_normalized == supplied_normalized
+    return {
+        "match": match,
+        "confidence": 1.0 if match else 0.0,
+        "details": {
+            "comparison": "normalized_exact",
+            "public_normalized": public_normalized,
+            "supplied_normalized": supplied_normalized,
+        },
+    }
 
 
-def _normalize_author_list(value: Any) -> list[str]:
+def _title_match_details(public_value: Any, supplied_value: Any) -> dict[str, Any]:
+    public_text = _normalize_metadata_scalar(public_value)
+    supplied_text = _normalize_metadata_scalar(supplied_value)
+    jaccard = _title_similarity(public_text, supplied_text)
+    public_tokens = set(_title_tokens(public_text))
+    supplied_tokens = set(_title_tokens(supplied_text))
+    overlap = (
+        len(public_tokens & supplied_tokens) / min(len(public_tokens), len(supplied_tokens))
+        if public_tokens and supplied_tokens
+        else 0.0
+    )
+    confidence = 1.0 if public_text == supplied_text else max(jaccard, overlap)
+    return {
+        "match": confidence >= 0.72,
+        "confidence": round(confidence, 3),
+        "details": {
+            "comparison": "title_similarity",
+            "jaccard": round(jaccard, 3),
+            "token_overlap": round(overlap, 3),
+            "threshold": 0.72,
+        },
+    }
+
+
+def _author_list_match_details(public_value: Any, supplied_value: Any) -> dict[str, Any]:
+    public_authors = _author_values(public_value)
+    supplied_authors = _author_values(supplied_value)
+    if not public_authors or not supplied_authors:
+        return {
+            "match": False,
+            "confidence": 0.0,
+            "details": {"comparison": "author_names", "reason": "missing_author_values"},
+        }
+    if len(public_authors) != len(supplied_authors):
+        return {
+            "match": False,
+            "confidence": 0.0,
+            "details": {
+                "comparison": "author_names",
+                "public_count": len(public_authors),
+                "supplied_count": len(supplied_authors),
+            },
+        }
+
+    remaining = list(supplied_authors)
+    scores: list[float] = []
+    for public_author in public_authors:
+        best_index = -1
+        best_score = -1.0
+        for index, supplied_author in enumerate(remaining):
+            score = _author_name_similarity(public_author, supplied_author)
+            if score > best_score:
+                best_index = index
+                best_score = score
+        if best_index >= 0:
+            remaining.pop(best_index)
+            scores.append(best_score)
+
+    confidence = min(scores) if scores else 0.0
+    return {
+        "match": confidence >= 0.85,
+        "confidence": round(confidence, 3),
+        "details": {
+            "comparison": "author_names",
+            "threshold": 0.85,
+            "pair_scores": [round(score, 3) for score in scores],
+            "order_sensitive": False,
+        },
+    }
+
+
+def _container_match_details(public_value: Any, supplied_value: Any) -> dict[str, Any]:
+    public_text = _normalize_metadata_scalar(public_value)
+    supplied_text = _normalize_metadata_scalar(supplied_value)
+    public_tokens = _venue_tokens(public_text)
+    supplied_tokens = _venue_tokens(supplied_text)
+    public_token_set = set(public_tokens)
+    supplied_token_set = set(supplied_tokens)
+    jaccard = (
+        len(public_token_set & supplied_token_set) / len(public_token_set | supplied_token_set)
+        if public_tokens and supplied_tokens
+        else 0.0
+    )
+    overlap = (
+        len(public_token_set & supplied_token_set) / min(len(public_token_set), len(supplied_token_set))
+        if public_tokens and supplied_tokens
+        else 0.0
+    )
+    acronym_match = bool(public_tokens and supplied_tokens and _venue_acronym(public_tokens) == _venue_acronym(supplied_tokens))
+    compact_match = _compact_metadata_text(public_text) == _compact_metadata_text(supplied_text)
+    confidence = 1.0 if compact_match or acronym_match else max(jaccard, overlap)
+    return {
+        "match": confidence >= 0.72,
+        "confidence": round(confidence, 3),
+        "details": {
+            "comparison": "container_similarity",
+            "jaccard": round(jaccard, 3),
+            "token_overlap": round(overlap, 3),
+            "acronym_match": acronym_match,
+            "threshold": 0.72,
+        },
+    }
+
+
+def _author_values(value: Any) -> list[str]:
     if not isinstance(value, (list, tuple)):
         value = [value]
-    return [_normalize_metadata_scalar(author) for author in value if _normalize_metadata_scalar(author)]
+    return [str(author) for author in value if _normalize_metadata_scalar(author)]
+
+
+def _author_name_similarity(public_author: str, supplied_author: str) -> float:
+    public_tokens = _person_name_tokens(public_author)
+    supplied_tokens = _person_name_tokens(supplied_author)
+    if not public_tokens or not supplied_tokens:
+        return 0.0
+    if public_tokens == supplied_tokens:
+        return 1.0
+    if set(public_tokens) == set(supplied_tokens):
+        return 0.97
+
+    public_family = public_tokens[-1]
+    supplied_family = supplied_tokens[-1]
+    public_given = public_tokens[:-1]
+    supplied_given = supplied_tokens[:-1]
+    if public_family == supplied_family:
+        if _given_names_compatible(public_given, supplied_given):
+            return 0.95
+        return 0.72
+
+    token_overlap = len(set(public_tokens) & set(supplied_tokens)) / len(set(public_tokens) | set(supplied_tokens))
+    return token_overlap
+
+
+def _person_name_tokens(value: str) -> list[str]:
+    normalized = _normalize_author_name(value)
+    return re.findall(r"[a-z0-9]+", normalized.casefold())
+
+
+def _given_names_compatible(public_given: list[str], supplied_given: list[str]) -> bool:
+    if not public_given or not supplied_given:
+        return True
+    public_initials = [token[0] for token in public_given if token]
+    supplied_initials = [token[0] for token in supplied_given if token]
+    if public_initials != supplied_initials:
+        return False
+    for public_token, supplied_token in zip(public_given, supplied_given):
+        if public_token == supplied_token:
+            continue
+        if len(public_token) == 1 or len(supplied_token) == 1:
+            continue
+        return False
+    return True
 
 
 def _normalize_metadata_scalar(value: Any) -> str:
     if value is None:
         return ""
     return re.sub(r"\s+", " ", str(value)).strip().casefold()
+
+
+def _compact_metadata_text(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", value.casefold())
+
+
+def _venue_tokens(value: str) -> list[str]:
+    stopwords = {"a", "an", "and", "for", "in", "of", "on", "the"}
+    return [token for token in re.findall(r"[a-z0-9]+", value.casefold()) if token not in stopwords]
+
+
+def _venue_acronym(tokens: list[str]) -> str:
+    return "".join(token[0] for token in tokens if token)
 
 
 def _public_metadata_values(item: ResolvedItem, work: dict[str, Any] | None = None) -> dict[str, Any]:
