@@ -448,6 +448,108 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(result["warning_details"][0]["code"], "metadata_conflict")
         self.assertEqual(result["mismatched_supplied_fields"], ["title", "authors", "year", "container"])
 
+    def test_title_punctuation_and_subtitle_variation_does_not_conflict(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_json_cached = lambda url: {
+            "message": {
+                "DOI": "10.0000/title-variant",
+                "type": "journal-article",
+                "title": ["Attention Is All You Need: Transformer Models in Practice"],
+                "author": [{"given": "Ashish", "family": "Vaswani"}],
+                "issued": {"date-parts": [[2017]]},
+                "container-title": ["Proceedings of Neural Information Processing Systems"],
+            }
+        }
+
+        result = resolver.resolve(
+            SourceInput(
+                doi="10.0000/title-variant",
+                title="attention is all you need",
+                authors=("Ashish Vaswani",),
+                year="2017",
+                container="Proceedings of Neural Information Processing Systems",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertNotIn("mismatched_supplied_fields", result)
+        self.assertNotIn("warning_details", result)
+        title_record = {
+            record["field"]: record for record in result["metadata_merge"]["field_records"]
+        }["title"]
+        self.assertTrue(title_record["match"])
+        self.assertGreaterEqual(title_record["match_confidence"], 0.72)
+        self.assertEqual(title_record["match_details"]["comparison"], "title_similarity")
+
+    def test_author_initial_and_full_name_variation_does_not_conflict(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_json_cached = lambda url: {
+            "message": {
+                "DOI": "10.0000/authors",
+                "type": "journal-article",
+                "title": ["Known Paper"],
+                "author": [
+                    {"given": "A.", "family": "Vaswani"},
+                    {"given": "Niki", "family": "Parmar"},
+                ],
+                "issued": {"date-parts": [[2017]]},
+                "container-title": ["Known Journal"],
+            }
+        }
+
+        result = resolver.resolve(
+            SourceInput(
+                doi="10.0000/authors",
+                title="Known Paper",
+                authors=("N. Parmar", "Ashish Vaswani"),
+                year="2017",
+                container="Known Journal",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertNotIn("mismatched_supplied_fields", result)
+        self.assertNotIn("warning_details", result)
+        authors_record = {
+            record["field"]: record for record in result["metadata_merge"]["field_records"]
+        }["authors"]
+        self.assertTrue(authors_record["match"])
+        self.assertGreaterEqual(authors_record["match_confidence"], 0.85)
+        self.assertFalse(authors_record["match_details"]["order_sensitive"])
+
+    def test_year_mismatch_still_conflicts(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_json_cached = lambda url: {
+            "message": {
+                "DOI": "10.0000/year",
+                "type": "journal-article",
+                "title": ["Known Paper"],
+                "author": [{"given": "Ada", "family": "Lovelace"}],
+                "issued": {"date-parts": [[1843]]},
+                "container-title": ["Scientific Memoirs"],
+            }
+        }
+
+        result = resolver.resolve(
+            SourceInput(
+                doi="10.0000/year",
+                title="Known Paper",
+                authors=("Ada Lovelace",),
+                year="1844",
+                container="Scientific Memoirs",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["mismatched_supplied_fields"], ["year"])
+        self.assertEqual(result["warning_details"][0]["code"], "metadata_conflict")
+        year_record = {
+            record["field"]: record for record in result["metadata_merge"]["field_records"]
+        }["year"]
+        self.assertTrue(year_record["mismatch"])
+        self.assertFalse(year_record["match"])
+        self.assertEqual(year_record["match_confidence"], 0.0)
+
     def test_pdf_response_is_structured_unresolved(self):
         with patch.object(
             web.urllib.request,
