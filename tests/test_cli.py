@@ -404,16 +404,53 @@ class CliTest(unittest.TestCase):
                     ]
                 )
             payload = json.loads(output.getvalue())
-            full_report = json.loads(report.read_text(encoding="utf-8"))
             self.assertEqual(code, 0)
             self.assertEqual(payload["status_counts"], {"resolved": 1})
-            self.assertEqual(payload["report_output"], str(report))
+            self.assertIsNone(payload["report_output"])
             self.assertNotIn("results", payload)
-            self.assertEqual(full_report["status_counts"], {"resolved": 1})
+            self.assertFalse(report.exists())
+            expected_rerun = shlex.join(
+                [
+                    "yada",
+                    "bibliography",
+                    str(source),
+                    "--style",
+                    "apa",
+                    "--markdown-output",
+                    str(markdown),
+                    "--bibtex-output",
+                    str(bibtex),
+                ]
+            )
+            self.assertEqual(payload["rerun_command"], expected_rerun)
+            self.assertIn("ashkin1970", markdown.read_text(encoding="utf-8"))
+            self.assertIn("Optical trapping", markdown.read_text(encoding="utf-8"))
+            self.assertIn("@article{ashkin1970", bibtex.read_text(encoding="utf-8"))
+        finally:
+            for path in (source, markdown, bibtex, report):
+                if path.exists():
+                    os.remove(path)
+
+    def test_bibliography_default_outputs_when_no_output_flags(self):
+        source = Path(__file__).with_name("_bibliography_default_sources.json")
+        markdown = Path(__file__).with_name("_bibliography_default_sources_CLEANED.md")
+        bibtex = Path(__file__).with_name("_bibliography_default_sources.bib")
+        report = Path(__file__).with_name("_bibliography_default_sources_REPORT.json")
+        source.write_text(json.dumps({"items": [{"key": "ashkin1970", "doi": "10.1103/physrevlett.24.156"}]}), encoding="utf-8")
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(["--demo", "bibliography", str(source)])
+            payload = json.loads(output.getvalue())
+            full_report = json.loads(report.read_text(encoding="utf-8"))
+
+            self.assertEqual(code, 0)
+            self.assertEqual(payload["markdown_output"], str(markdown))
+            self.assertEqual(payload["bibtex_output"], str(bibtex))
+            self.assertEqual(payload["report_output"], str(report))
+            self.assertTrue(markdown.exists())
+            self.assertTrue(bibtex.exists())
             self.assertIn("results", full_report)
-            self.assertEqual(full_report["results"][0]["citation_key"], "ashkin1970")
-            self.assertEqual(full_report["results"][0]["csl_json"]["id"], "ashkin1970")
-            self.assertIn("@article{ashkin1970", full_report["results"][0]["bibtex"])
             expected_rerun = shlex.join(
                 [
                     "yada",
@@ -431,11 +468,114 @@ class CliTest(unittest.TestCase):
             )
             self.assertEqual(payload["rerun_command"], expected_rerun)
             self.assertEqual(full_report["rerun_command"], expected_rerun)
-            self.assertIn("ashkin1970", markdown.read_text(encoding="utf-8"))
-            self.assertIn("Optical trapping", markdown.read_text(encoding="utf-8"))
-            self.assertIn("@article{ashkin1970", bibtex.read_text(encoding="utf-8"))
         finally:
             for path in (source, markdown, bibtex, report):
+                if path.exists():
+                    os.remove(path)
+
+    def test_bibliography_bibtex_output_only_writes_only_bibtex(self):
+        source = Path(__file__).with_name("_bibliography_bib_only_sources.json")
+        markdown = Path(__file__).with_name("_bibliography_bib_only_sources_CLEANED.md")
+        bibtex = Path(__file__).with_name("_bibliography_only.bib")
+        report = Path(__file__).with_name("_bibliography_bib_only_sources_REPORT.json")
+        source.write_text(json.dumps({"items": [{"key": "ashkin1970", "doi": "10.1103/physrevlett.24.156"}]}), encoding="utf-8")
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(["--demo", "bibliography", str(source), "--bibtex-output", str(bibtex)])
+            payload = json.loads(output.getvalue())
+
+            self.assertEqual(code, 0)
+            self.assertIsNone(payload["markdown_output"])
+            self.assertEqual(payload["bibtex_output"], str(bibtex))
+            self.assertIsNone(payload["report_output"])
+            self.assertFalse(markdown.exists())
+            self.assertTrue(bibtex.exists())
+            self.assertFalse(report.exists())
+            self.assertNotIn("results", payload)
+            self.assertIn("@article{ashkin1970", bibtex.read_text(encoding="utf-8"))
+            self.assertEqual(
+                payload["rerun_command"],
+                shlex.join(["yada", "bibliography", str(source), "--style", "apa", "--bibtex-output", str(bibtex)]),
+            )
+        finally:
+            for path in (source, markdown, bibtex, report):
+                if path.exists():
+                    os.remove(path)
+
+    def test_bibliography_selected_outputs_can_include_report_without_markdown(self):
+        source = Path(__file__).with_name("_bibliography_selected_sources.json")
+        markdown = Path(__file__).with_name("_bibliography_selected_sources_CLEANED.md")
+        bibtex = Path(__file__).with_name("_bibliography_selected.bib")
+        report = Path(__file__).with_name("_bibliography_selected_report.json")
+        source.write_text(json.dumps({"items": [{"key": "ashkin1970", "doi": "10.1103/physrevlett.24.156"}]}), encoding="utf-8")
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(
+                    [
+                        "--demo",
+                        "bibliography",
+                        str(source),
+                        "--bibtex-output",
+                        str(bibtex),
+                        "--report-output",
+                        str(report),
+                    ]
+                )
+            payload = json.loads(output.getvalue())
+            full_report = json.loads(report.read_text(encoding="utf-8"))
+
+            self.assertEqual(code, 0)
+            self.assertIsNone(payload["markdown_output"])
+            self.assertEqual(payload["bibtex_output"], str(bibtex))
+            self.assertEqual(payload["report_output"], str(report))
+            self.assertFalse(markdown.exists())
+            self.assertTrue(bibtex.exists())
+            self.assertIn("results", full_report)
+        finally:
+            for path in (source, markdown, bibtex, report):
+                if path.exists():
+                    os.remove(path)
+
+    def test_bibliography_disable_flags_remove_default_outputs(self):
+        source = Path(__file__).with_name("_bibliography_no_report_sources.json")
+        markdown = Path(__file__).with_name("_bibliography_no_report_sources_CLEANED.md")
+        bibtex = Path(__file__).with_name("_bibliography_no_report_sources.bib")
+        report = Path(__file__).with_name("_bibliography_no_report_sources_REPORT.json")
+        source.write_text(json.dumps({"items": [{"key": "ashkin1970", "doi": "10.1103/physrevlett.24.156"}]}), encoding="utf-8")
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(["--demo", "bibliography", str(source), "--no-report"])
+            payload = json.loads(output.getvalue())
+
+            self.assertEqual(code, 0)
+            self.assertEqual(payload["markdown_output"], str(markdown))
+            self.assertEqual(payload["bibtex_output"], str(bibtex))
+            self.assertIsNone(payload["report_output"])
+            self.assertTrue(markdown.exists())
+            self.assertTrue(bibtex.exists())
+            self.assertFalse(report.exists())
+        finally:
+            for path in (source, markdown, bibtex, report):
+                if path.exists():
+                    os.remove(path)
+
+    def test_bibliography_rejects_conflicting_output_flags(self):
+        source = Path(__file__).with_name("_bibliography_conflict_sources.json")
+        bibtex = Path(__file__).with_name("_bibliography_conflict.bib")
+        source.write_text("[]", encoding="utf-8")
+        error = io.StringIO()
+        try:
+            with self.assertRaises(SystemExit) as exc:
+                with contextlib.redirect_stderr(error):
+                    main(["--demo", "bibliography", str(source), "--bibtex-output", str(bibtex), "--no-bibtex"])
+
+            self.assertEqual(exc.exception.code, 2)
+            self.assertIn("cannot be combined", error.getvalue())
+        finally:
+            for path in (source, bibtex):
                 if path.exists():
                     os.remove(path)
 

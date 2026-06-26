@@ -81,10 +81,10 @@ def write_bibliography_report(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, indent=2, sort_keys=False) + "\n", encoding="utf-8")
 
 
-def compact_bibliography_summary(result: dict, report_output: Path) -> dict:
+def compact_bibliography_summary(result: dict, report_output: Path | None) -> dict:
     return {
         "status": result["status"],
-        "report_output": str(report_output),
+        "report_output": str(report_output) if report_output else None,
         "markdown_output": result.get("markdown_output"),
         "bibtex_output": result.get("bibtex_output"),
         "rerun_command": result.get("rerun_command"),
