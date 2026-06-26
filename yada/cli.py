@@ -294,8 +294,16 @@ def doctor(translation_server_url: str | None) -> dict:
             "git": bool(shutil.which("git")),
             "npm": bool(shutil.which("npm")),
         },
+        "recommendation": (
+            "Strongly recommend configuring Zotero translation-server before finalizing bibliography tasks "
+            "that include webpage, documentation, software, publisher landing-page, or other non-DOI URL citations."
+        ),
+        "agent_action": (
+            "If status is needs_setup and the task includes non-DOI web pages, tell the user that direct Yada results "
+            "will be less reliable without Zotero. Ask before installing or starting any Zotero backend."
+        ),
         "setup": [
-            "Zotero translation-server is optional but improves web-page citation reliability.",
+            "Zotero translation-server improves web-page citation reliability and is strongly recommended for non-DOI web citations.",
             "Recommended explicit setup with Docker: docker run -d -p 1969:1969 --rm --name yada-zotero-translation-server zotero/translation-server",
             "Alternative explicit setup: git clone --recurse-submodules https://github.com/zotero/translation-server, run npm install, then npm start.",
             "Then run Yada with --translation-server-url http://127.0.0.1:1969 or set YADA_TRANSLATION_SERVER_URL.",

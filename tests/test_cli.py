@@ -124,6 +124,8 @@ class CliTest(unittest.TestCase):
         self.assertIn(code, {0, 2})
         self.assertIn(payload["status"], {"ok", "needs_setup"})
         self.assertIn("zotero_translation_server", payload)
+        self.assertIn("Strongly recommend", payload["recommendation"])
+        self.assertIn("tell the user", payload["agent_action"])
         self.assertIn("setup", payload)
 
 
