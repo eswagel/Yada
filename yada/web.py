@@ -19,6 +19,7 @@ from .models import (
     resolved_response,
     unresolved_response,
 )
+from .warnings import warning_detail
 
 
 class WebMetadataResolver:
@@ -406,7 +407,7 @@ class WebMetadataResolver:
         *,
         url: str | None = None,
     ) -> None:
-        detail = _warning_detail(code, message, suggested_actions, url=url)
+        detail = warning_detail(code, message, suggested_actions, url=url)
         if not _has_warning_detail(self.warning_details, detail):
             self.warning_details.append(detail)
         if message not in self.warnings:
@@ -420,7 +421,7 @@ class WebMetadataResolver:
         *,
         url: str | None = None,
     ) -> None:
-        detail = _warning_detail(code, message, suggested_actions, url=url)
+        detail = warning_detail(code, message, suggested_actions, url=url)
         if not _has_warning_detail(self._pending_fallback_warning_details, detail):
             self._pending_fallback_warning_details.append(detail)
         if message not in self._pending_fallback_warnings:
@@ -434,7 +435,7 @@ class WebMetadataResolver:
         *,
         url: str | None = None,
     ) -> None:
-        detail = _warning_detail(code, message, suggested_actions, url=url)
+        detail = warning_detail(code, message, suggested_actions, url=url)
         if not _has_warning_detail(self._pending_file_download_warning_details, detail):
             self._pending_file_download_warning_details.append(detail)
         if message not in self._pending_file_download_warnings:
@@ -651,34 +652,6 @@ def _file_download_warning_is_fallback(result: dict[str, Any]) -> bool:
 
 def _has_complete_core_metadata(result: dict[str, Any]) -> bool:
     return bool(result.get("title") and result.get("authors") and result.get("year"))
-
-
-def _warning_detail(
-    code: str,
-    message: str,
-    suggested_actions: list[str],
-    *,
-    url: str | None = None,
-) -> dict[str, Any]:
-    severity, priority = _warning_severity_and_priority(code)
-    detail: dict[str, Any] = {
-        "code": code,
-        "severity": severity,
-        "priority": priority,
-        "message": message,
-        "suggested_actions": suggested_actions,
-    }
-    if url:
-        detail["url"] = url
-    return detail
-
-
-def _warning_severity_and_priority(code: str) -> tuple[str, int]:
-    if code in {"metadata_conflict", "identifier_lookup_failed", "non_record_platform_page"}:
-        return "high", 100
-    if code in {"supplied_metadata_field_fill", "unsupported_source_type"}:
-        return "low", 10
-    return "medium", 50
 
 
 def _has_warning_detail(details: list[dict[str, Any]], detail: dict[str, Any]) -> bool:

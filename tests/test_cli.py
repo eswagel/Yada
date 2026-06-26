@@ -526,6 +526,45 @@ class CliTest(unittest.TestCase):
         self.assertEqual(payload["warning_details_by_key"]["routine"][0]["severity"], "low")
         self.assertEqual(compact["high_risk_review_keys"], ["wrong-doi"])
 
+    def test_batch_summary_respects_explicit_severity_for_unknown_warning_code(self):
+        payload = {
+            "results": [
+                {
+                    "index": 0,
+                    "key": "unknown-risk",
+                    "status": "resolved",
+                    "metadata_provider": "Crossref",
+                    "authors": ["Ada Lovelace"],
+                    "year": "2024",
+                    "warnings": ["Unknown high-risk warning.", "Routine unknown warning."],
+                    "warning_details": [
+                        {
+                            "code": "unknown_low_signal_warning",
+                            "severity": "low",
+                            "message": "Routine unknown warning.",
+                            "suggested_actions": ["Verify later."],
+                        },
+                        {
+                            "code": "unknown_high_signal_warning",
+                            "severity": "high",
+                            "message": "Unknown high-risk warning.",
+                            "suggested_actions": ["Verify now."],
+                        },
+                    ],
+                }
+            ]
+        }
+
+        add_batch_review_summary(payload)
+
+        self.assertEqual(payload["high_risk_review_keys"], ["unknown-risk"])
+        self.assertEqual(payload["needs_review"][0]["priority_review"], "high")
+        details = payload["warning_details_by_key"]["unknown-risk"]
+        self.assertEqual(details[0]["code"], "unknown_high_signal_warning")
+        self.assertEqual(details[0]["priority"], 100)
+        self.assertEqual(details[1]["code"], "unknown_low_signal_warning")
+        self.assertEqual(details[1]["priority"], 10)
+
     def test_bibliography_writes_markdown_and_bibtex_from_json_sources(self):
         source = Path(__file__).with_name("_bibliography_sources.json")
         markdown = Path(__file__).with_name("_bibliography_cleaned.md")
