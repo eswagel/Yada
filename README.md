@@ -5,7 +5,7 @@ Yada is a small citation plumbing layer for AI agents. The point is to stop agen
 The current prototype provides:
 
 - a `yada` CLI for DOI, URL, arXiv ID, and title inputs
-- a bundled Codex skill for agent use via `$yada` or `@Yada`
+- bundled Codex skills for citing, doctor checks, and Zotero translation-server setup guidance
 - structured JSON output with formatted citations, bibliography entries, CSL JSON, and BibTeX
 - conservative `unresolved` results when metadata cannot be matched confidently
 
@@ -40,10 +40,12 @@ No runtime dependencies are required beyond Python 3.10+ for the current prototy
 
 ## Codex skill
 
-For agent use, install the bundled skill instead of relying on a global CLI:
+For agent use, install the bundled skills instead of relying on a global CLI:
 
 ```powershell
 New-Item -ItemType Junction -Path "$env:USERPROFILE\.codex\skills\yada" -Target "$PWD\skills\yada"
+New-Item -ItemType Junction -Path "$env:USERPROFILE\.codex\skills\yada-doctor" -Target "$PWD\skills\yada-doctor"
+New-Item -ItemType Junction -Path "$env:USERPROFILE\.codex\skills\yada-zotero-setup" -Target "$PWD\skills\yada-zotero-setup"
 ```
 
 Then ask Codex to cite with `$yada` or `@Yada`. The skill includes a self-contained citation script, so an agent can resolve DOI/URL citations without a global `yada` command.
@@ -58,6 +60,8 @@ yada resolve --title "Analysis of complex multidimensional optical spectra by li
 yada resolve --url "https://example.org/paper.pdf" --title "Exact paper title from the draft" --author "First Author" --year 2002
 yada cite --doi "10.1364/oe.442532" --bibtex-only --key swagel2021linear
 yada batch sources.json
+yada doctor
+yada setup
 ```
 
 Useful flags:
@@ -116,7 +120,7 @@ These run before generic DOI extraction or translation-server fallback.
 
 ## Zotero Translators
 
-Yada works without Zotero out of the box, using direct public metadata, repository APIs, and supplied metadata. Zotero translation-server is recommended for more reliable URL/page-style citation, but it is explicit setup rather than a hidden runtime install.
+Yada works without Zotero out of the box for DOI, arXiv, direct repository metadata, and supplied metadata. Zotero translation-server is the recommended workflow for reliable URL/page-style citation in bibliography tasks with webpage, documentation, software, publisher landing-page, or other non-DOI URL sources. Setup is explicit rather than a hidden runtime install.
 
 Check setup status:
 
@@ -124,7 +128,13 @@ Check setup status:
 yada doctor
 ```
 
-Recommended explicit setup with Docker:
+Get detect-only setup instructions:
+
+```powershell
+yada setup
+```
+
+Recommended explicit setup with Docker, after user confirmation:
 
 ```powershell
 docker run -d -p 1969:1969 --rm --name yada-zotero-translation-server zotero/translation-server
@@ -146,7 +156,7 @@ Then configure Yada:
 $env:YADA_TRANSLATION_SERVER_URL = "http://127.0.0.1:1969"
 ```
 
-If Zotero is not configured, Yada adds a `warnings` entry for URL sources and continues with direct metadata, web-page metadata, or supplied metadata. Agents should tell the user that web-page citation reliability is lower until Zotero is configured. If translation-server returns multiple candidates, Yada returns `ambiguous` rather than guessing.
+If Zotero is not configured, Yada adds a `warnings` entry for URL sources and continues with direct metadata, web-page metadata, or supplied metadata. For bibliography/reference-file tasks with non-DOI web sources, agents should stop after `yada doctor` reports `needs_setup` and route to `$yada-zotero-setup`, unless the user explicitly accepts degraded web citation quality. If translation-server returns multiple candidates, Yada returns `ambiguous` rather than guessing.
 
 ## Demo mode
 
@@ -179,7 +189,7 @@ Agents should call Yada instead of formatting citations themselves.
 Preferred flow:
 
 1. For bibliography/reference-file tasks or tasks with webpage/documentation/software URLs, run `yada doctor` before resolving sources.
-2. If `doctor` returns `needs_setup`, tell the user Yada still works, but webpage/documentation/software citations are less reliable until Zotero translation-server is configured.
+2. If `doctor` returns `needs_setup` and the task is a bibliography/reference-file task with non-DOI webpage/documentation/software URLs, stop before resolving the full bibliography and route to Yada Zotero setup.
 3. Pass all reliable evidence available: DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
 4. Use `yada batch` for multiple sources; inspect each item in `results` independently.
 5. Treat `warnings` as actionable, especially warnings that Zotero is not configured.

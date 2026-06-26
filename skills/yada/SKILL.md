@@ -1,6 +1,6 @@
 ---
 name: yada
-description: Resolve and format citations for URLs, DOIs, publisher article links, and citation placeholders using Yada. Use when a user says "cite using Yada", "cite with @Yada", asks for citations without hand-writing metadata, provides a DOI/URL/arXiv-like source to cite, wants CSL JSON/BibTeX/bibliography output, or needs an agent to delegate citation metadata lookup instead of inventing citation fields.
+description: Resolve and format citations for URLs, DOIs, publisher article links, and citation placeholders using Yada. Use when a user says "cite using Yada", "cite with @Yada", asks for citations without hand-writing metadata, provides a DOI/URL/arXiv-like source to cite, wants CSL JSON/BibTeX/bibliography output, or needs an agent to delegate citation metadata lookup instead of inventing citation fields. For bibliography/reference-file tasks with non-DOI web pages, run Yada doctor first and route to Yada Zotero setup if doctor reports needs_setup.
 ---
 
 # Yada
@@ -21,7 +21,7 @@ On macOS/Linux, the same script works with `python3`.
 ## Workflow
 
 1. For any bibliography/reference-file task or any task with webpage/documentation/software URLs, run `python scripts/yada_cite.py doctor` before resolving sources.
-2. If `doctor` returns `needs_setup`, tell the user that Yada will still work, but webpage/documentation/software citations are less reliable until Zotero translation-server is configured. Do this before accepting sparse webpage results as final.
+2. If `doctor` returns `needs_setup` and the task is a bibliography/reference-file task with non-DOI webpage/documentation/software URLs, stop before resolving the full bibliography. Tell the user Yada still works for DOI/arXiv/direct metadata, but webpage citations are less reliable until Zotero translation-server is configured. Route to the Yada Zotero setup workflow.
 3. Pass all reliable evidence available. DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
 4. Run `scripts/yada_cite.py cite` for user-facing citation text, `resolve` when the caller needs structured metadata, CSL JSON, or BibTeX, or `batch` when there are multiple sources.
 5. Return the tool output as the source of truth. Do not invent missing citation fields.
@@ -45,6 +45,7 @@ python scripts/yada_cite.py cite --url "https://example.org/page" --translation-
 python scripts/yada_cite.py resolve --title "Analysis of complex multidimensional optical spectra by linear prediction"
 python scripts/yada_cite.py batch sources.json
 python scripts/yada_cite.py doctor
+python scripts/yada_cite.py setup
 ```
 
 Batch input may be a JSON array, an object with `items` or `entries`, or JSONL. Each entry supports `doi`, `url`, `arxiv`, `title`, optional supplied metadata fields `author`/`authors`, `year`, `container`, and optional `key`:
@@ -72,8 +73,8 @@ For `resolve`, also use:
 
 This skill does not require a global `yada` install. Codex runs the bundled Python script as the skill resource; the user should not need to install or call the CLI manually.
 
-Yada works without Zotero out of the box. Zotero is strongly recommended for webpage, documentation, software, publisher landing-page, and other non-DOI URL citations. If `doctor` says Zotero is not configured, keep going only with the understanding that direct web metadata is less reliable; explicitly mention this limitation in your final report and mark sparse webpage results as questionable when appropriate.
+Yada works without Zotero out of the box for DOI, arXiv, PMLR, OpenReview, bioRxiv/medRxiv, and supplied metadata. Zotero is required for the reliable workflow when a bibliography/reference-file task includes webpage, documentation, software, publisher landing-page, or other non-DOI URL citations. If `doctor` says Zotero is not configured for that kind of bibliography task, stop and ask before proceeding in degraded mode.
 
-To use Zotero, run `python scripts/yada_cite.py doctor` and follow its setup guidance. Do not silently install or download Zotero translation-server during citation. Once a server is running, pass `--translation-server-url "http://127.0.0.1:1969"` or set `YADA_TRANSLATION_SERVER_URL`.
+To use Zotero, run `python scripts/yada_cite.py doctor`. If setup is needed, run `python scripts/yada_cite.py setup` and follow the Yada Zotero setup workflow. Do not silently install or download Zotero translation-server during citation. Once a server is running, pass `--translation-server-url "http://127.0.0.1:1969"` or set `YADA_TRANSLATION_SERVER_URL`.
 
 Treat `ambiguous` from translation-server as a required choice, not a successful citation.

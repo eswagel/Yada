@@ -125,8 +125,21 @@ class CliTest(unittest.TestCase):
         self.assertIn(payload["status"], {"ok", "needs_setup"})
         self.assertIn("zotero_translation_server", payload)
         self.assertIn("Strongly recommend", payload["recommendation"])
-        self.assertIn("tell the user", payload["agent_action"])
+        self.assertIn("stop before resolving the full bibliography", payload["agent_action"])
         self.assertIn("setup", payload)
+
+    def test_setup_is_detect_only_and_requires_confirmation(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(["setup"])
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["status"], "instructions")
+        self.assertEqual(payload["mode"], "detect_only")
+        self.assertTrue(payload["requires_confirmation"])
+        self.assertIn("docker run", payload["recommended"]["command"])
+        self.assertIn("explicit confirmation", payload["agent_action"])
 
 
 if __name__ == "__main__":

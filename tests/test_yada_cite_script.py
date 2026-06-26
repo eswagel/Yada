@@ -1,4 +1,7 @@
 import importlib.util
+import contextlib
+import io
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -38,6 +41,29 @@ class FakeResponse:
 
 
 class YadaCiteScriptTest(unittest.TestCase):
+    def test_doctor_reports_stop_action_for_bibliography_tasks(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = yada_cite.main(["doctor"])
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        self.assertIn(payload["status"], {"ok", "needs_setup"})
+        self.assertIn("zotero_translation_server", payload)
+        self.assertIn("stop before resolving the full bibliography", payload["agent_action"])
+
+    def test_setup_is_detect_only_and_requires_confirmation(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = yada_cite.main(["setup"])
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["status"], "instructions")
+        self.assertEqual(payload["mode"], "detect_only")
+        self.assertTrue(payload["requires_confirmation"])
+        self.assertIn("docker run", payload["recommended"]["command"])
+
     def test_malformed_json_returns_unresolved_json(self):
         with patch.object(yada_cite, "request_text_cached", return_value="{bad-json"):
             result = yada_cite.resolve_source(

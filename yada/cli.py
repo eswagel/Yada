@@ -75,6 +75,11 @@ def main(argv: list[str] | None = None) -> int:
         print_json(result)
         return 0 if result["status"] == "ok" else 2
 
+    if args.command == "setup":
+        result = setup(args.translation_server_url)
+        print_json(result)
+        return 0
+
     parser.error("Unknown command")
     return 2
 
@@ -110,6 +115,10 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("draft", help="Markdown or text file to scan.")
 
     subparsers.add_parser("doctor", help="Check Zotero translation-server setup and show setup guidance.")
+    subparsers.add_parser(
+        "setup",
+        help="Show detect-only Zotero translation-server setup guidance; does not install or start anything.",
+    )
 
     return parser
 
@@ -299,8 +308,10 @@ def doctor(translation_server_url: str | None) -> dict:
             "that include webpage, documentation, software, publisher landing-page, or other non-DOI URL citations."
         ),
         "agent_action": (
-            "If status is needs_setup and the task includes non-DOI web pages, tell the user that direct Yada results "
-            "will be less reliable without Zotero. Ask before installing or starting any Zotero backend."
+            "If status is needs_setup and the task is a bibliography/reference-file task with non-DOI web pages, "
+            "stop before resolving the full bibliography. Tell the user direct Yada results will be less reliable "
+            "without Zotero and route to the Yada Zotero setup workflow before continuing. Ask before installing "
+            "or starting any Zotero backend."
         ),
         "setup": [
             "Zotero translation-server improves web-page citation reliability and is strongly recommended for non-DOI web citations.",
@@ -308,6 +319,46 @@ def doctor(translation_server_url: str | None) -> dict:
             "Alternative explicit setup: git clone --recurse-submodules https://github.com/zotero/translation-server, run npm install, then npm start.",
             "Then run Yada with --translation-server-url http://127.0.0.1:1969 or set YADA_TRANSLATION_SERVER_URL.",
         ],
+    }
+
+
+def setup(translation_server_url: str | None) -> dict:
+    server_url = translation_server_url or "http://127.0.0.1:1969"
+    return {
+        "status": "instructions",
+        "mode": "detect_only",
+        "message": "Yada setup never installs or starts Zotero translation-server unless the user explicitly confirms.",
+        "zotero_translation_server": {
+            "checked_url": server_url,
+            "reachable": url_reachable(server_url),
+        },
+        "local_tools": {
+            "docker": bool(shutil.which("docker")),
+            "git": bool(shutil.which("git")),
+            "npm": bool(shutil.which("npm")),
+        },
+        "requires_confirmation": True,
+        "recommended": {
+            "method": "docker",
+            "command": (
+                "docker run -d -p 1969:1969 --rm --name yada-zotero-translation-server "
+                "zotero/translation-server"
+            ),
+            "after_start": "Set YADA_TRANSLATION_SERVER_URL=http://127.0.0.1:1969 or pass --translation-server-url http://127.0.0.1:1969.",
+        },
+        "alternative": {
+            "method": "source",
+            "commands": [
+                "git clone --recurse-submodules https://github.com/zotero/translation-server",
+                "cd translation-server",
+                "npm install",
+                "npm start",
+            ],
+        },
+        "agent_action": (
+            "Present the setup choice to the user. Only run Docker, git clone, npm install, or npm start after "
+            "explicit confirmation."
+        ),
     }
 
 

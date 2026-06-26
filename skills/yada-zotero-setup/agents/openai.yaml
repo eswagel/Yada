@@ -1,0 +1,4 @@
+interface:
+  display_name: "Yada Zotero Setup"
+  short_description: "Configure Yada's Zotero web citation backend"
+  default_prompt: "Use $yada-zotero-setup to prepare Yada for reliable non-DOI webpage citations."

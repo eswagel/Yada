@@ -1,0 +1,4 @@
+interface:
+  display_name: "Yada Doctor"
+  short_description: "Check Yada Zotero backend readiness"
+  default_prompt: "Use $yada-doctor to check whether Yada can reliably cite non-DOI web sources."
