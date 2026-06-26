@@ -1,10 +1,9 @@
-import importlib.util
 import contextlib
+import importlib.util
 import io
 import json
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "skills" / "yada" / "scripts" / "yada_cite.py"
@@ -14,98 +13,37 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(yada_cite)
 
 
-class FakeHeaders:
-    def __init__(self, content_type):
-        self.content_type = content_type
-
-    def get_content_type(self):
-        return self.content_type
-
-    def get_content_charset(self):
-        return None
-
-
-class FakeResponse:
-    def __init__(self, content_type, body=b""):
-        self.headers = FakeHeaders(content_type)
-        self.body = body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return None
-
-    def read(self):
-        return self.body
-
-
 class YadaCiteScriptTest(unittest.TestCase):
-    def test_doctor_reports_stop_action_for_bibliography_tasks(self):
+    def test_launcher_routes_to_package_cli(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            code = yada_cite.main(["doctor"])
+            code = yada_cite.main(["--demo", "cite", "--doi", "10.1103/physrevlett.24.156"])
 
         payload = json.loads(output.getvalue())
         self.assertEqual(code, 0)
-        self.assertIn(payload["status"], {"ok", "needs_setup"})
-        self.assertIn("zotero_translation_server", payload)
-        self.assertIn("stop before resolving the full bibliography", payload["agent_action"])
+        self.assertEqual(payload["status"], "resolved")
+        self.assertIn("Ashkin", payload["formatted_bibliography_entry"])
 
-    def test_setup_is_detect_only_and_requires_confirmation(self):
+    def test_launcher_batch_output_writes_full_json_and_prints_summary(self):
+        batch = Path(__file__).with_name("_script_batch_output_fixture.json")
+        output_path = Path(__file__).with_name("_script_batch_output_result.json")
+        batch.write_text(json.dumps({"items": ["not an object"]}), encoding="utf-8")
         output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            code = yada_cite.main(["setup"])
+        try:
+            with contextlib.redirect_stdout(output):
+                code = yada_cite.main(["batch", str(batch), "--output", str(output_path)])
 
-        payload = json.loads(output.getvalue())
+            summary = json.loads(output.getvalue())
+            full = json.loads(output_path.read_text(encoding="utf-8"))
+        finally:
+            batch.unlink(missing_ok=True)
+            output_path.unlink(missing_ok=True)
+
         self.assertEqual(code, 0)
-        self.assertEqual(payload["status"], "instructions")
-        self.assertEqual(payload["mode"], "detect_only")
-        self.assertTrue(payload["requires_confirmation"])
-        self.assertIn("docker run", payload["recommended"]["command"])
-        self.assertIn("127.0.0.1:1969:1969", payload["recommended"]["command"])
-        self.assertIn("docker stop", payload["recommended"]["stop"])
-        self.assertIn("temporary helper", payload["security"]["lifetime"])
-        self.assertIn("untrusted", payload["security"]["output_handling"])
-
-    def test_malformed_json_returns_unresolved_json(self):
-        with patch.object(yada_cite, "request_text_cached", return_value="{bad-json"):
-            result = yada_cite.resolve_source(
-                doi="10.0000/bad-json",
-                url=None,
-                arxiv=None,
-                title=None,
-                style="apa",
-                cache_dir=None,
-                use_cache=False,
-                translation_server_url=None,
-            )
-
-        self.assertEqual(result["status"], "unresolved")
-        self.assertIn("malformed JSON", result["message"])
-
-    def test_pdf_url_returns_unresolved_json(self):
-        with patch.object(
-            yada_cite.urllib.request,
-            "urlopen",
-            return_value=FakeResponse("application/pdf", b"%PDF-1.7"),
-        ):
-            result = yada_cite.resolve_source(
-                doi=None,
-                url="https://memory.psych.upenn.edu/files/pubs/KahaAdle02.pdf",
-                arxiv=None,
-                title=None,
-                style="apa",
-                cache_dir=None,
-                use_cache=False,
-                translation_server_url=None,
-            )
-
-        self.assertEqual(result["status"], "unresolved")
-        self.assertEqual(
-            result["input"],
-            {"url": "https://memory.psych.upenn.edu/files/pubs/KahaAdle02.pdf"},
-        )
+        self.assertEqual(summary["output"], str(output_path))
+        self.assertNotIn("results", summary)
+        self.assertEqual(full["status"], "completed")
+        self.assertEqual(full["needs_review"][0]["reasons"], ["invalid"])
 
 
 if __name__ == "__main__":

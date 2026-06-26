@@ -25,12 +25,13 @@ On macOS/Linux, the same script works with `python3`.
 3. Pass all reliable evidence available. DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
 4. Run `scripts/yada_cite.py cite` for user-facing citation text, `resolve` when the caller needs structured metadata, CSL JSON, or BibTeX, or `batch` when there are multiple sources.
 5. Return the tool output as the source of truth. Do not invent missing citation fields.
-6. For batch output, inspect each item in `results` independently; an unresolved item does not make the whole batch fail.
-7. Treat `warnings` as actionable. If a result warns that Zotero is not configured, report that limitation and scrutinize webpage metadata before using it.
-8. If a URL alone returns `unresolved`, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already present in the draft or source page.
-9. If Yada resolves from caller-provided fields, `metadata_provider` is `Supplied metadata`; verify those fields came from the source or draft.
-10. If the result is still `unresolved`, say that Yada could not resolve the source and ask for a DOI, title, or alternate URL.
-11. Preserve `citation_key`, DOI, or URL in drafts so later calls can refer to the same source.
+6. For large batch output, use `--output path` so full JSON is saved to disk instead of truncated in terminal logs.
+7. For batch output, inspect `status_counts`, `resolution_quality_counts`, `needs_review`, `warnings_by_key`, and each item in `results`; an unresolved item does not make the whole batch fail.
+8. Treat `warnings` and `needs_review` as actionable. If a result warns that Zotero is not configured, report that limitation and scrutinize webpage metadata before using it.
+9. If a URL alone returns `unresolved`, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already present in the draft or source page.
+10. If Yada resolves from caller-provided fields, `metadata_provider` is `Supplied metadata` and `resolution_quality` is `resolved_supplied`; verify those fields came from the source or draft.
+11. If the result is still `unresolved`, say that Yada could not resolve the source and ask for a DOI, title, or alternate URL.
+12. Preserve `citation_key`, DOI, or URL in drafts so later calls can refer to the same source.
 
 ## Commands
 
@@ -44,6 +45,9 @@ python scripts/yada_cite.py cite --url "https://openreview.net/forum?id=..."
 python scripts/yada_cite.py cite --url "https://example.org/page" --translation-server-url "http://127.0.0.1:1969"
 python scripts/yada_cite.py resolve --title "Analysis of complex multidimensional optical spectra by linear prediction"
 python scripts/yada_cite.py batch sources.json
+python scripts/yada_cite.py batch sources.json --output yada_results.json
+python scripts/yada_cite.py bibliography REFERENCES.md
+python scripts/yada_cite.py bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib
 python scripts/yada_cite.py doctor
 python scripts/yada_cite.py setup
 ```
@@ -66,8 +70,11 @@ For `resolve`, also use:
 - `doi`
 - `url`
 - `citation_key`
+- `resolution_quality`
 - `csl_json`
 - `bibtex`
+
+For high-level reference files, use `bibliography` with either the same JSON/JSONL input accepted by `batch` or a references markdown file. Markdown parsing is intentionally conservative: it recognizes `##` sections, `###` source headings, `**Citation:**`, and `**Link:**`. The command writes cleaned markdown and BibTeX files, defaulting to `INPUT_STEM_CLEANED.md` and `INPUT_STEM.bib`, and prints JSON with per-item statuses. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON for review.
 
 ## Runtime
 

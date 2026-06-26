@@ -63,6 +63,7 @@ class WebMetadataResolver:
             result["message"] = "Resolved from caller-supplied metadata after public lookup failed. Verify supplied fields."
         else:
             result["message"] = "Resolved from public metadata. Verify against publisher metadata for final manuscripts."
+        result["resolution_quality"] = _resolution_quality(result)
         return result
 
     def bibliography(self, item_keys: list[str], *, style: str = "apa") -> dict:
@@ -367,6 +368,14 @@ class TranslationServerClient:
             raise WebMetadataError(f"Translation server request failed with HTTP {exc.code}: {body}") from exc
         except urllib.error.URLError as exc:
             raise WebMetadataError(f"Could not reach translation server at {self.base_url}.") from exc
+
+
+def _resolution_quality(result: dict[str, Any]) -> str:
+    if result.get("metadata_provider") == "Supplied metadata":
+        return "resolved_supplied"
+    if result.get("warnings") or not result.get("authors") or not result.get("year"):
+        return "resolved_partial"
+    return "resolved_public"
 
 
 def _request_text(url: str) -> str:

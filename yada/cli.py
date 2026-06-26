@@ -43,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
                 "style": result["style"],
                 "resolved_by": result.get("resolved_by"),
                 "metadata_provider": result.get("metadata_provider"),
+                "resolution_quality": result.get("resolution_quality"),
                 "input": result["input"],
                 "formatted_citation": result.get("formatted_citation"),
                 "formatted_bibliography_entry": result.get("formatted_bibliography_entry"),
@@ -61,6 +62,30 @@ def main(argv: list[str] | None = None) -> int:
             resolver=resolver,
             style=args.style,
             source_path=Path(args.input),
+        )
+        if args.output:
+            write_json(Path(args.output), result)
+            print_json(compact_batch_summary(result, args.output))
+            return 0
+        print_json(result)
+        return 0
+
+    if args.command == "bibliography":
+        from .bibliography import build_bibliography, default_bibliography_outputs, load_bibliography_entries
+
+        input_path = Path(args.input)
+        try:
+            entries = load_bibliography_entries(input_path)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            parser.error(str(exc))
+        default_markdown, default_bibtex = default_bibliography_outputs(input_path)
+        result = build_bibliography(
+            entries,
+            resolver=resolver,
+            style=args.style,
+            source_path=input_path,
+            markdown_output=Path(args.markdown_output) if args.markdown_output else default_markdown,
+            bibtex_output=Path(args.bibtex_output) if args.bibtex_output else default_bibtex,
         )
         print_json(result)
         return 0
@@ -102,25 +127,56 @@ def build_parser() -> argparse.ArgumentParser:
 
     for name in ("resolve", "cite"):
         command = subparsers.add_parser(name, help=f"{name} a DOI, URL, arXiv ID, or title.")
+        add_runtime_args(command, suppress_defaults=True)
         add_source_args(command)
         command.add_argument("--style", default="apa", help="CSL style name, such as apa or chicago-note-bibliography.")
         command.add_argument("--bibtex-only", action="store_true", help="Print only the resolved BibTeX entry.")
         command.add_argument("--key", help="Override the generated citation key.")
 
     batch = subparsers.add_parser("batch", help="Resolve multiple citation inputs from a JSON or JSONL file.")
+    add_runtime_args(batch, suppress_defaults=True)
     batch.add_argument("input", help="JSON array/object or JSONL file containing citation inputs.")
     batch.add_argument("--style", default="apa", help="CSL style name, such as apa or chicago-note-bibliography.")
+    batch.add_argument("--output", help="Write full batch JSON to this path and print a compact summary.")
+
+    bibliography = subparsers.add_parser(
+        "bibliography",
+        help="Resolve a source list or references markdown into cleaned markdown and BibTeX files.",
+    )
+    add_runtime_args(bibliography, suppress_defaults=True)
+    bibliography.add_argument("input", help="JSON/JSONL source list or references markdown file.")
+    bibliography.add_argument("--style", default="apa", help="CSL style name, such as apa or chicago-note-bibliography.")
+    bibliography.add_argument("--markdown-output", help="Cleaned markdown path. Defaults to INPUT_STEM_CLEANED.md.")
+    bibliography.add_argument("--bibtex-output", help="BibTeX path. Defaults to INPUT_STEM.bib.")
 
     check = subparsers.add_parser("check", help="Find structured citation placeholders in a draft.")
     check.add_argument("draft", help="Markdown or text file to scan.")
 
-    subparsers.add_parser("doctor", help="Check Zotero translation-server setup and show setup guidance.")
-    subparsers.add_parser(
+    doctor_parser = subparsers.add_parser("doctor", help="Check Zotero translation-server setup and show setup guidance.")
+    add_translation_server_arg(doctor_parser, suppress_default=True)
+    setup_parser = subparsers.add_parser(
         "setup",
         help="Show detect-only Zotero translation-server setup guidance; does not install or start anything.",
     )
+    add_translation_server_arg(setup_parser, suppress_default=True)
 
     return parser
+
+
+def add_runtime_args(parser: argparse.ArgumentParser, *, suppress_defaults: bool = False) -> None:
+    default = argparse.SUPPRESS if suppress_defaults else None
+    parser.add_argument("--no-cache", action="store_true", default=default, help="Do not read or write Yada's metadata cache.")
+    parser.add_argument("--cache-dir", default=default, help="Override the metadata cache directory.")
+    add_translation_server_arg(parser, suppress_default=suppress_defaults)
+
+
+def add_translation_server_arg(parser: argparse.ArgumentParser, *, suppress_default: bool = False) -> None:
+    default = argparse.SUPPRESS if suppress_default else os.environ.get("YADA_TRANSLATION_SERVER_URL")
+    parser.add_argument(
+        "--translation-server-url",
+        default=default,
+        help="Zotero translation-server base URL, for example http://127.0.0.1:1969. Omit to use direct metadata only.",
+    )
 
 
 def add_source_args(parser: argparse.ArgumentParser) -> None:
@@ -192,7 +248,7 @@ def resolve_batch(entries: list[dict], *, resolver, style: str, source_path: Pat
         status = str(result.get("status", "unknown"))
         status_counts[status] = status_counts.get(status, 0) + 1
 
-    return {
+    payload = {
         "status": "completed",
         "mode": getattr(resolver, "mode", None),
         "style": style,
@@ -200,6 +256,86 @@ def resolve_batch(entries: list[dict], *, resolver, style: str, source_path: Pat
         "count": len(results),
         "status_counts": status_counts,
         "results": results,
+    }
+    add_batch_review_summary(payload)
+    return payload
+
+
+def add_batch_review_summary(payload: dict) -> None:
+    needs_review = []
+    warnings_by_key = {}
+    quality_counts: dict[str, int] = {}
+    for result in payload["results"]:
+        quality = resolution_quality(result)
+        if quality:
+            result["resolution_quality"] = quality
+            quality_counts[quality] = quality_counts.get(quality, 0) + 1
+        review_reasons = review_reasons_for(result)
+        if review_reasons:
+            identifier = result_identifier(result)
+            needs_review.append(
+                {
+                    "key": identifier,
+                    "index": result.get("index"),
+                    "status": result.get("status"),
+                    "resolution_quality": quality,
+                    "reasons": review_reasons,
+                }
+            )
+        if result.get("warnings"):
+            warnings_by_key[result_identifier(result)] = result["warnings"]
+    payload["resolution_quality_counts"] = quality_counts
+    payload["needs_review"] = needs_review
+    payload["warnings_by_key"] = warnings_by_key
+
+
+def resolution_quality(result: dict) -> str | None:
+    status = result.get("status")
+    if status == "ambiguous":
+        return "ambiguous"
+    if status in {"unresolved", "invalid"}:
+        return str(status)
+    if status != "resolved":
+        return None
+    if result.get("metadata_provider") == "Supplied metadata":
+        return "resolved_supplied"
+    if result.get("warnings") or not result.get("authors") or not result.get("year"):
+        return "resolved_partial"
+    return "resolved_public"
+
+
+def review_reasons_for(result: dict) -> list[str]:
+    reasons = []
+    if result.get("status") != "resolved":
+        reasons.append(str(result.get("status", "unknown")))
+        return reasons
+    if result.get("metadata_provider") == "Supplied metadata":
+        reasons.append("supplied_metadata")
+    if not result.get("authors"):
+        reasons.append("missing_authors")
+    if not result.get("year"):
+        reasons.append("missing_year")
+    if result.get("warnings"):
+        reasons.append("warnings")
+    return reasons
+
+
+def result_identifier(result: dict) -> str:
+    for key in ("key", "citation_key"):
+        if result.get(key):
+            return str(result[key])
+    return str(result.get("index", "unknown"))
+
+
+def compact_batch_summary(result: dict, output: str) -> dict:
+    return {
+        "status": result["status"],
+        "output": output,
+        "count": result["count"],
+        "status_counts": result["status_counts"],
+        "resolution_quality_counts": result.get("resolution_quality_counts", {}),
+        "needs_review": result.get("needs_review", []),
+        "warnings_by_key": result.get("warnings_by_key", {}),
     }
 
 
@@ -290,12 +426,12 @@ def check_draft(path: Path) -> dict:
 
 def doctor(translation_server_url: str | None) -> dict:
     server_url = translation_server_url or "http://127.0.0.1:1969"
-    server_reachable = url_reachable(server_url)
+    server_reachable = translation_server_reachable(server_url)
     return {
         "status": "ok" if server_reachable else "needs_setup",
         "zotero_translation_server": {
             "configured_url": translation_server_url,
-            "checked_url": server_url,
+            "checked_url": f"{server_url.rstrip('/')}/web",
             "reachable": server_reachable,
         },
         "local_tools": {
@@ -330,8 +466,8 @@ def setup(translation_server_url: str | None) -> dict:
         "mode": "detect_only",
         "message": "Yada setup never installs or starts Zotero translation-server unless the user explicitly confirms.",
         "zotero_translation_server": {
-            "checked_url": server_url,
-            "reachable": url_reachable(server_url),
+            "checked_url": f"{server_url.rstrip('/')}/web",
+            "reachable": translation_server_reachable(server_url),
         },
         "local_tools": {
             "docker": bool(shutil.which("docker")),
@@ -386,9 +522,30 @@ def url_reachable(url: str) -> bool:
         return False
 
 
+def translation_server_reachable(base_url: str) -> bool:
+    request = urllib.request.Request(
+        f"{base_url.rstrip('/')}/web",
+        method="POST",
+        data=b"https://www.zotero.org/support/quick_start_guide",
+        headers={"Content-Type": "text/plain", "User-Agent": "Yada/0.1"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=5):
+            return True
+    except urllib.error.HTTPError as exc:
+        return exc.code in {200, 300}
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
 def print_json(payload: dict) -> None:
     json.dump(payload, sys.stdout, indent=2, sort_keys=False)
     sys.stdout.write("\n")
+
+
+def write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=False) + "\n", encoding="utf-8")
 
 
 def apply_key_override(result: dict, key: str) -> None:

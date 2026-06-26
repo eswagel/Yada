@@ -60,6 +60,9 @@ yada resolve --title "Analysis of complex multidimensional optical spectra by li
 yada resolve --url "https://example.org/paper.pdf" --title "Exact paper title from the draft" --author "First Author" --year 2002
 yada cite --doi "10.1364/oe.442532" --bibtex-only --key swagel2021linear
 yada batch sources.json
+yada batch sources.json --output yada_results.json
+yada bibliography REFERENCES.md
+yada bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib
 yada doctor
 yada setup
 ```
@@ -106,6 +109,25 @@ yada batch sources.jsonl --style apa
 ```
 
 The command returns one structured JSON response with `results`. Each result has its own `status`, so unresolved or invalid entries do not fail the entire batch.
+
+For large bibliographies, write the full JSON to disk and print only a compact summary:
+
+```powershell
+yada batch sources.json --output yada_results.json
+```
+
+Batch output includes `resolution_quality_counts`, `needs_review`, and `warnings_by_key`. Treat `resolved_supplied`, `resolved_partial`, missing authors/year, and warnings as review items before using the bibliography unattended.
+
+## Bibliography workflow
+
+Use `yada bibliography` when an agent needs cleaned bibliography artifacts from a structured source list or a references markdown draft. The command reuses batch resolution, then writes cleaned markdown and BibTeX files while still printing a structured JSON result.
+
+```powershell
+yada bibliography agent_testing\REFERENCES.md
+yada bibliography agent_testing\yada_sources.json --markdown-output agent_testing\REFERENCES_CLEANED.md --bibtex-output agent_testing\REFERENCES.bib
+```
+
+For JSON and JSONL input, entries use the same fields as `yada batch`, plus optional `section` and `summary` fields for cleaned markdown output. For markdown input, Yada conservatively recognizes `##` section headings, `###` source headings, `**Citation:**` lines, and `**Link:**` lines. Default output paths are `INPUT_STEM_CLEANED.md` and `INPUT_STEM.bib`. The BibTeX file includes resolved entries only; unresolved or invalid entries stay visible in the cleaned markdown and JSON result.
 
 ## Direct Venue Support
 
