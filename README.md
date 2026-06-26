@@ -64,11 +64,29 @@ Useful flags:
 - `--key`: override the generated citation key.
 - `--no-cache`: skip metadata cache reads and writes.
 - `--cache-dir`: choose a specific metadata cache directory.
+- `--translation-server-url`: optionally use Zotero translation-server for venue URLs after direct resolvers fail.
 
 The default cache lives outside the working repository:
 
 - Windows: `%LOCALAPPDATA%\Yada\cache`
 - macOS/Linux: `$XDG_CACHE_HOME/yada` or `~/.cache/yada`
+
+## Optional Zotero Translators
+
+Yada can use Zotero's translator ecosystem without copying translator files into this repo. Run `zotero/translation-server` separately, then point Yada at it:
+
+```powershell
+docker run -d -p 1969:1969 --rm --name translation-server zotero/translation-server
+yada cite --url "https://openreview.net/forum?id=..." --translation-server-url "http://127.0.0.1:1969"
+```
+
+You can also set:
+
+```powershell
+$env:YADA_TRANSLATION_SERVER_URL = "http://127.0.0.1:1969"
+```
+
+Translation-server is only used as a URL fallback after direct DOI, arXiv, bioRxiv/medRxiv, publisher-token, and embedded-DOI resolution fail. If it returns multiple candidates, Yada returns `ambiguous` rather than guessing.
 
 ## Demo mode
 

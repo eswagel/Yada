@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -17,7 +18,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.demo:
         resolver = DemoResolver()
     else:
-        resolver = WebMetadataResolver(cache_dir=args.cache_dir, use_cache=not args.no_cache)
+        resolver = WebMetadataResolver(
+            cache_dir=args.cache_dir,
+            use_cache=not args.no_cache,
+            translation_server_url=args.translation_server_url,
+        )
 
     if args.command in {"resolve", "cite"}:
         source = SourceInput(doi=args.doi, url=args.url, arxiv=args.arxiv, title=args.title)
@@ -59,6 +64,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--demo", action="store_true", help="Use built-in fixtures instead of live metadata services.")
     parser.add_argument("--no-cache", action="store_true", help="Do not read or write Yada's metadata cache.")
     parser.add_argument("--cache-dir", help="Override the metadata cache directory.")
+    parser.add_argument(
+        "--translation-server-url",
+        default=os.environ.get("YADA_TRANSLATION_SERVER_URL"),
+        help="Optional Zotero translation-server base URL, for example http://127.0.0.1:1969.",
+    )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 

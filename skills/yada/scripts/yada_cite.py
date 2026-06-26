@@ -28,6 +28,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--key", help="Override the generated citation key.")
     parser.add_argument("--no-cache", action="store_true", help="Do not read or write Yada's metadata cache.")
     parser.add_argument("--cache-dir", help="Override the metadata cache directory.")
+    parser.add_argument(
+        "--translation-server-url",
+        default=os.environ.get("YADA_TRANSLATION_SERVER_URL"),
+        help="Optional Zotero translation-server base URL, for example http://127.0.0.1:1969.",
+    )
     args = parser.parse_args(argv)
 
     result = resolve_source(
@@ -38,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         style=args.style,
         cache_dir=Path(args.cache_dir) if args.cache_dir else None,
         use_cache=not args.no_cache,
+        translation_server_url=args.translation_server_url,
     )
     if result["status"] == "resolved" and args.key:
         apply_key_override(result, args.key)
@@ -70,6 +76,7 @@ def resolve_source(
     style: str,
     cache_dir: Path | None,
     use_cache: bool,
+    translation_server_url: str | None,
 ) -> dict[str, Any]:
     input_value = {
         key: value
@@ -82,12 +89,24 @@ def resolve_source(
         elif arxiv:
             item = arxiv_work(arxiv, cache_dir=cache_dir, use_cache=use_cache)
         elif url:
-            item = url_work(url, cache_dir=cache_dir, use_cache=use_cache)
+            item = url_work(
+                url,
+                cache_dir=cache_dir,
+                use_cache=use_cache,
+                translation_server_url=translation_server_url,
+            )
         elif title:
             work = crossref_query(title, expected_title=title, cache_dir=cache_dir, use_cache=use_cache)
             item = item_from_crossref(work)
         else:
             raise CitationError("Provide a DOI, URL, arXiv ID, or title.")
+    except TranslationAmbiguous as exc:
+        return {
+            "status": "ambiguous",
+            "input": input_value,
+            "candidates": exc.candidates,
+            "message": "Zotero translation-server returned multiple possible items. Choose one rather than guessing.",
+        }
     except (CitationError, ValueError, ET.ParseError, json.JSONDecodeError) as exc:
         return {"status": "unresolved", "input": input_value, "message": str(exc)}
 
@@ -102,15 +121,27 @@ def resolve_source(
     }
 
 
-def url_work(url: str, *, cache_dir: Path | None, use_cache: bool) -> dict[str, Any]:
+def url_work(
+    url: str,
+    *,
+    cache_dir: Path | None,
+    use_cache: bool,
+    translation_server_url: str | None,
+) -> dict[str, Any]:
     if arxiv_id := arxiv_id_from_text(url):
         return arxiv_work(arxiv_id, cache_dir=cache_dir, use_cache=use_cache)
     if (server := server_from_url(url)) and (bio_doi := biorxiv_doi_from_text(url)):
         return biorxiv_work(bio_doi, server, cache_dir=cache_dir, use_cache=use_cache)
     if query := bibliographic_query_from_url(url):
         return item_from_crossref(crossref_query(query, cache_dir=cache_dir, use_cache=use_cache))
-    if found_doi := doi_from_url(url):
+    try:
+        found_doi = doi_from_url(url)
+    except CitationError:
+        found_doi = None
+    if found_doi:
         return doi_work(found_doi, cache_dir=cache_dir, use_cache=use_cache)
+    if translation_server_url:
+        return translation_server_work(url, translation_server_url)
     raise CitationError("Could not extract a DOI or supported repository identifier from the URL.")
 
 
@@ -172,6 +203,42 @@ def biorxiv_work(doi: str, server: str, *, cache_dir: Path | None, use_cache: bo
     if not rows:
         raise CitationError(f"{server} found no entry for DOI {clean}.")
     return item_from_biorxiv(rows[-1], server)
+
+
+def translation_server_work(url: str, base_url: str) -> dict[str, Any]:
+    request = urllib.request.Request(
+        f"{base_url.rstrip('/')}/web",
+        method="POST",
+        data=url.encode("utf-8"),
+        headers={"Content-Type": "text/plain", "User-Agent": "YadaSkill/0.1 (mailto:none@example.com)"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        if exc.code == 300:
+            try:
+                payload = json.loads(body)
+            except json.JSONDecodeError as json_exc:
+                raise CitationError("Translation server returned malformed multiple-choice data.") from json_exc
+        else:
+            raise CitationError(f"Translation server request failed with HTTP {exc.code}: {body}") from exc
+    except urllib.error.URLError as exc:
+        raise CitationError(f"Could not reach translation server at {base_url}.") from exc
+
+    if isinstance(payload, dict) and payload.get("items"):
+        candidates = [
+            candidate_summary(item_from_zotero_translation({"key": key, **value}))
+            for key, value in payload["items"].items()
+        ]
+        raise TranslationAmbiguous(candidates)
+    if not isinstance(payload, list) or not payload:
+        raise CitationError("Translation server returned no translated items.")
+    items = [item_from_zotero_translation(item) for item in payload]
+    if len(items) > 1:
+        raise TranslationAmbiguous([candidate_summary(item) for item in items])
+    return items[0]
 
 
 def request_json_cached(url: str, *, cache_dir: Path | None, use_cache: bool) -> dict[str, Any]:
@@ -302,6 +369,50 @@ def item_from_biorxiv(row: dict[str, Any], server: str) -> dict[str, Any]:
         url=url,
         work=work,
     )
+
+
+def item_from_zotero_translation(item: dict[str, Any]) -> dict[str, Any]:
+    data = item.get("data", item)
+    title = data.get("title") or "Untitled"
+    authors = [zotero_creator_name(creator) for creator in data.get("creators", [])]
+    authors = [author for author in authors if author]
+    year = year_from_date(data.get("date"))
+    doi = clean_doi(data.get("DOI", "") or data.get("doi", "")) or None
+    url = data.get("url") or data.get("URL") or (f"https://doi.org/{doi}" if doi else None)
+    work = {
+        "title": [title],
+        "author": [name_to_crossref_author(author) for author in authors],
+        "published-online": {"date-parts": [[year]]} if year else {},
+        "container-title": [data.get("publicationTitle") or data.get("websiteTitle") or ""],
+        "volume": data.get("volume"),
+        "issue": data.get("issue"),
+        "page": data.get("pages") or data.get("page"),
+        "DOI": doi or "",
+        "URL": url,
+        "type": data.get("itemType", "article"),
+    }
+    return item_payload(
+        provider="Zotero translation-server",
+        citation_key=citation_key_for(authors, title, year),
+        title=title,
+        authors=authors,
+        year=year,
+        doi=doi,
+        url=url,
+        work=work,
+    )
+
+
+def candidate_summary(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "citation_key": item.get("citation_key"),
+        "title": item.get("title"),
+        "authors": item.get("authors", []),
+        "year": item.get("year"),
+        "doi": item.get("doi"),
+        "url": item.get("url"),
+        "metadata_provider": item.get("metadata_provider"),
+    }
 
 
 def item_payload(
@@ -537,6 +648,12 @@ def name_to_crossref_author(name: str) -> dict[str, str]:
     return {"given": " ".join(parts[:-1]), "family": parts[-1]}
 
 
+def zotero_creator_name(creator: dict[str, Any]) -> str:
+    if creator.get("name"):
+        return str(creator["name"])
+    return " ".join(str(part) for part in [creator.get("firstName"), creator.get("lastName")] if part)
+
+
 def split_biorxiv_authors(value: str) -> list[str]:
     if not value:
         return []
@@ -569,6 +686,12 @@ def apply_key_override(result: dict[str, Any], key: str) -> None:
 
 class CitationError(RuntimeError):
     pass
+
+
+class TranslationAmbiguous(CitationError):
+    def __init__(self, candidates: list[dict[str, Any]]):
+        super().__init__("Translation server returned multiple candidate items.")
+        self.candidates = candidates
 
 
 if __name__ == "__main__":

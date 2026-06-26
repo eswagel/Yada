@@ -2,9 +2,12 @@ import unittest
 
 from yada.web import (
     WebMetadataResolver,
+    TranslationAmbiguous,
+    TranslationServerClient,
     _arxiv_id_from_text,
     _item_from_arxiv,
     _item_from_crossref,
+    _item_from_zotero_translation,
     _split_biorxiv_authors,
     _title_similarity,
 )
@@ -86,6 +89,41 @@ class WebMetadataTest(unittest.TestCase):
         authors = _split_biorxiv_authors("Wheatley, A. K.; Juno, J. A.")
 
         self.assertEqual(authors, ["A. K. Wheatley", "J. A. Juno"])
+
+    def test_zotero_translation_json_maps_to_item(self):
+        item = _item_from_zotero_translation(
+            {
+                "itemType": "conferencePaper",
+                "title": "A PMLR Paper",
+                "creators": [{"firstName": "Ada", "lastName": "Lovelace"}],
+                "date": "2024",
+                "DOI": "10.0000/example",
+                "url": "https://proceedings.mlr.press/example.html",
+                "publicationTitle": "Proceedings of Machine Learning Research",
+            }
+        )
+
+        self.assertEqual(item.raw["metadata_provider"], "Zotero translation-server")
+        self.assertEqual(item.authors, ["Ada Lovelace"])
+        self.assertIn("Proceedings of Machine Learning Research", item.formatted_bibliography_entry)
+
+    def test_translation_server_multiple_results_are_ambiguous(self):
+        class FakeClient(TranslationServerClient):
+            def __init__(self):
+                pass
+
+            def _request_web(self, url):
+                return {
+                    "items": {
+                        "a": {"title": "First"},
+                        "b": {"title": "Second"},
+                    }
+                }
+
+        with self.assertRaises(TranslationAmbiguous) as ctx:
+            FakeClient().translate_url("https://example.test")
+
+        self.assertEqual(len(ctx.exception.candidates), 2)
 
 
 if __name__ == "__main__":

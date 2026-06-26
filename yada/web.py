@@ -12,20 +12,41 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-from .models import ResolvedItem, SourceInput, resolved_response, unresolved_response
+from .models import (
+    ResolvedItem,
+    SourceInput,
+    ambiguous_response,
+    resolved_response,
+    unresolved_response,
+)
 
 
 class WebMetadataResolver:
     mode = "web-metadata"
 
-    def __init__(self, cache_dir: str | Path | None = None, use_cache: bool = True):
+    def __init__(
+        self,
+        cache_dir: str | Path | None = None,
+        use_cache: bool = True,
+        translation_server_url: str | None = None,
+    ):
         self.cache_dir = Path(cache_dir) if cache_dir else _default_cache_dir()
         self.use_cache = use_cache
+        self.translation_server = (
+            TranslationServerClient(translation_server_url) if translation_server_url else None
+        )
 
     def resolve(self, source: SourceInput, *, style: str = "apa", create_minimal: bool = False) -> dict:
         del create_minimal
         try:
             item = self._resolve_item(source)
+        except TranslationAmbiguous as exc:
+            return ambiguous_response(
+                source,
+                exc.candidates,
+                mode=self.mode,
+                message="Zotero translation-server returned multiple possible items. Choose one rather than guessing.",
+            )
         except WebMetadataError as exc:
             return unresolved_response(source, mode=self.mode, message=str(exc))
 
@@ -76,6 +97,9 @@ class WebMetadataResolver:
             doi = self._doi_from_url(source.url)
             if doi:
                 return self._crossref_work(doi)
+
+            if self.translation_server:
+                return self._translation_server_work(source.url)
 
             raise WebMetadataError("Could not extract a DOI or searchable bibliographic token from the URL.")
 
@@ -153,6 +177,11 @@ class WebMetadataResolver:
                 errors.append(str(exc))
         raise WebMetadataError("; ".join(errors))
 
+    def _translation_server_work(self, url: str) -> ResolvedItem:
+        if not self.translation_server:
+            raise WebMetadataError("Translation server is not configured.")
+        return self.translation_server.translate_url(url)
+
     def _request_json_cached(self, url: str) -> dict[str, Any]:
         return json.loads(self._request_text_cached(url))
 
@@ -172,6 +201,53 @@ class WebMetadataResolver:
 
 class WebMetadataError(RuntimeError):
     pass
+
+
+class TranslationAmbiguous(WebMetadataError):
+    def __init__(self, candidates: list[ResolvedItem]):
+        super().__init__("Translation server returned multiple candidate items.")
+        self.candidates = candidates
+
+
+class TranslationServerClient:
+    def __init__(self, base_url: str):
+        self.base_url = base_url.rstrip("/")
+
+    def translate_url(self, url: str) -> ResolvedItem:
+        payload = self._request_web(url)
+        if isinstance(payload, dict) and payload.get("items"):
+            candidates = [
+                _item_from_zotero_translation({"key": key, **value})
+                for key, value in payload["items"].items()
+            ]
+            raise TranslationAmbiguous(candidates)
+        if not isinstance(payload, list) or not payload:
+            raise WebMetadataError("Translation server returned no translated items.")
+        items = [_item_from_zotero_translation(item) for item in payload]
+        if len(items) > 1:
+            raise TranslationAmbiguous(items)
+        return items[0]
+
+    def _request_web(self, url: str) -> Any:
+        request = urllib.request.Request(
+            f"{self.base_url}/web",
+            method="POST",
+            data=url.encode("utf-8"),
+            headers={"Content-Type": "text/plain", "User-Agent": _user_agent()},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            if exc.code == 300:
+                try:
+                    return json.loads(body)
+                except json.JSONDecodeError as json_exc:
+                    raise WebMetadataError("Translation server returned malformed multiple-choice data.") from json_exc
+            raise WebMetadataError(f"Translation server request failed with HTTP {exc.code}: {body}") from exc
+        except urllib.error.URLError as exc:
+            raise WebMetadataError(f"Could not reach translation server at {self.base_url}.") from exc
 
 
 def _request_text(url: str) -> str:
@@ -292,6 +368,44 @@ def _item_from_biorxiv(row: dict[str, Any], server: str) -> ResolvedItem:
     item.formatted_bibliography_entry = _formatted_bibliography(work, authors, year)
     item.bibtex = _bibtex(work, citation_key)
     return item
+
+
+def _item_from_zotero_translation(item: dict[str, Any]) -> ResolvedItem:
+    data = item.get("data", item)
+    title = data.get("title") or "Untitled"
+    authors = [_zotero_creator_name(creator) for creator in data.get("creators", [])]
+    authors = [author for author in authors if author]
+    year = _year_from_date(data.get("date"))
+    doi = _clean_doi(data.get("DOI", "") or data.get("doi", "")) or None
+    url = data.get("url") or data.get("URL") or (f"https://doi.org/{doi}" if doi else None)
+    citation_key = _citation_key(authors, title, year)
+    work = {
+        "title": [title],
+        "author": [_name_to_crossref_author(author) for author in authors],
+        "published-online": {"date-parts": [[year]]} if year else {},
+        "container-title": [data.get("publicationTitle") or data.get("websiteTitle") or ""],
+        "volume": data.get("volume"),
+        "issue": data.get("issue"),
+        "page": data.get("pages") or data.get("page"),
+        "DOI": doi or "",
+        "URL": url,
+        "type": data.get("itemType", "article"),
+    }
+    item_result = ResolvedItem(
+        zotero_item_id=None,
+        citation_key=citation_key,
+        title=title,
+        authors=authors,
+        year=year,
+        doi=doi,
+        url=url,
+        csl_json=_crossref_to_csl(work, citation_key),
+        raw={**data, "metadata_provider": "Zotero translation-server"},
+    )
+    item_result.formatted_citation = _formatted_citation(authors, year)
+    item_result.formatted_bibliography_entry = _formatted_bibliography(work, authors, year)
+    item_result.bibtex = _bibtex(work, citation_key)
+    return item_result
 
 
 def _crossref_to_csl(work: dict[str, Any], citation_key: str) -> dict[str, Any]:
@@ -509,6 +623,12 @@ def _name_to_crossref_author(name: str) -> dict[str, str]:
     if len(parts) <= 1:
         return {"family": name}
     return {"given": " ".join(parts[:-1]), "family": parts[-1]}
+
+
+def _zotero_creator_name(creator: dict[str, Any]) -> str:
+    if creator.get("name"):
+        return str(creator["name"])
+    return " ".join(str(part) for part in [creator.get("firstName"), creator.get("lastName")] if part)
 
 
 def _split_biorxiv_authors(value: str) -> list[str]:
