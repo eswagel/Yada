@@ -17,6 +17,7 @@ from yada.web import (
     _item_from_supplied_source,
     _item_from_webpage,
     _item_from_zotero_translation,
+    _non_record_platform_page_reason,
     _openreview_id_from_url,
     _extract_pmlr_bibtex,
     _split_biorxiv_authors,
@@ -302,6 +303,37 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(_openreview_id_from_url(url), "abc123")
         self.assertEqual(item.raw["metadata_provider"], "OpenReview")
         self.assertEqual(item.formatted_citation, "(Ramasesh & Lewkowycz, 2022)")
+
+    def test_platform_recognizers_distinguish_openreview_records(self):
+        self.assertEqual(_openreview_id_from_url("https://openreview.net/forum?id=abc123"), "abc123")
+        self.assertIsNone(_non_record_platform_page_reason("https://openreview.net/forum?id=abc123"))
+        self.assertIsNone(_non_record_platform_page_reason("https://openreview.net/pdf?id=abc123"))
+
+        reason = _non_record_platform_page_reason("https://openreview.net/forum")
+
+        self.assertIsNotNone(reason)
+        self.assertIn("OpenReview URL", reason)
+
+    def test_platform_recognizers_distinguish_github_root_from_repository(self):
+        reason = _non_record_platform_page_reason("https://github.com/")
+
+        self.assertIsNotNone(reason)
+        self.assertIn("GitHub platform URL", reason)
+        self.assertIsNone(_non_record_platform_page_reason("https://github.com/openai/openai-python"))
+        self.assertIsNone(_non_record_platform_page_reason("https://github.com/openai/openai-python/releases/tag/v1.0.0"))
+
+    def test_platform_recognizers_cover_common_scholarly_platforms(self):
+        self.assertIn(
+            "Semantic Scholar URL",
+            _non_record_platform_page_reason("https://www.semanticscholar.org/search?q=attention") or "",
+        )
+        self.assertIsNone(
+            _non_record_platform_page_reason(
+                "https://www.semanticscholar.org/paper/Attention-Is-All-You-Need/Vaswani-Shazeer/204e3073870fae3d05bcbc2f6a8e263d9b72e776"
+            )
+        )
+        self.assertIn("Zenodo URL", _non_record_platform_page_reason("https://zenodo.org/") or "")
+        self.assertIsNone(_non_record_platform_page_reason("https://zenodo.org/records/12345"))
 
     def test_malformed_crossref_json_returns_unresolved(self):
         resolver = WebMetadataResolver(use_cache=False)
