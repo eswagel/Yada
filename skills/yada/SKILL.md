@@ -30,7 +30,7 @@ On macOS/Linux, the same script works with `python3`.
 8. For batch output, inspect `status_counts`, `resolution_quality_counts`, `needs_review`, `warnings_by_key`, `warning_details_by_key`, and each item in `results`; an unresolved item does not make the whole batch fail.
 9. Treat `warnings`, `warning_details`, and `needs_review` as actionable. If a result warns that Zotero is not configured, report that limitation and scrutinize webpage metadata before using it. If a result warns that a URL points to a file/download instead of a canonical landing page, retry with a DOI, arXiv ID, repository record, publisher landing page, or exact title/authors/year when available.
 10. If a URL alone returns `unresolved`, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already available.
-11. Inspect `metadata_merge`, `supplied_fields_used`, and `supplied_fields_unused`. If supplied fields filled missing public metadata, verify those fields against the source before treating the citation as final. If supplied fields were unused because public metadata already had values, add them to BibTeX only when you are very sure public metadata is incomplete or wrong.
+11. Inspect `metadata_merge`, especially `metadata_merge.field_records`, `metadata_merge.mismatches`, `mismatched_supplied_fields`, `supplied_fields_used`, and `supplied_fields_unused`. Field records show the public value, supplied value, Yada's decision, and the reason. If supplied fields filled missing public metadata, verify those fields against the source before treating the citation as final. If supplied fields differ from public metadata, keep the public metadata unless you are very sure public metadata is incomplete or wrong.
 12. If Yada resolves entirely from caller-provided fields, `metadata_provider` is `Supplied metadata` and `resolution_quality` is `resolved_supplied`; verify those fields before treating the citation as final.
 13. If the result is still `unresolved`, say that Yada could not resolve the source and ask for a DOI, title, or alternate URL.
 14. Preserve `citation_key`, DOI, or URL in drafts so later calls can refer to the same source.
@@ -66,7 +66,7 @@ The script returns JSON. For `cite`, the main fields are:
 - `metadata_provider`
 - `message`
 - `warnings` and `warning_details` when review action is needed
-- `metadata_merge`, `supplied_fields_used`, and `supplied_fields_unused` when caller-supplied metadata was compared with public metadata
+- `metadata_merge`, `mismatched_supplied_fields`, `supplied_fields_used`, and `supplied_fields_unused` when caller-supplied metadata was compared with public metadata
 
 For `resolve`, also use:
 

@@ -319,6 +319,16 @@ class WebMetadataTest(unittest.TestCase):
         self.assertIn("doi", result["supplied_fields_unused"])
         self.assertEqual(result["metadata_merge"]["fields"]["authors"], "supplied_fill")
         self.assertEqual(result["metadata_merge"]["fields"]["doi"], "unused_supplied")
+        field_records = {record["field"]: record for record in result["metadata_merge"]["field_records"]}
+        self.assertEqual(field_records["title"]["decision"], "kept_public")
+        self.assertEqual(field_records["title"]["public_value"], "Sparse Public Record")
+        self.assertEqual(field_records["title"]["supplied_value"], "Sparse Public Record")
+        self.assertEqual(field_records["authors"]["decision"], "used_supplied_fill")
+        self.assertEqual(field_records["authors"]["supplied_value"], ["Ada Lovelace", "Grace Hopper"])
+        self.assertNotIn("public_value", field_records["authors"])
+        self.assertEqual(field_records["container"]["decision"], "used_supplied_fill")
+        self.assertEqual(field_records["url"]["decision"], "public_only")
+        self.assertNotIn("mismatches", result["metadata_merge"])
         self.assertEqual(result["warning_details"][0]["code"], "supplied_metadata_field_fill")
 
     def test_complete_public_metadata_reports_unused_supplied_fields_without_warning(self):
@@ -356,6 +366,22 @@ class WebMetadataTest(unittest.TestCase):
             {"authors", "year", "title", "container", "url", "doi"},
         )
         self.assertEqual(result["metadata_merge"]["fields"]["authors"], "unused_supplied")
+        field_records = {record["field"]: record for record in result["metadata_merge"]["field_records"]}
+        self.assertEqual(field_records["title"]["decision"], "kept_public")
+        self.assertEqual(field_records["title"]["public_value"], "Public Title")
+        self.assertEqual(field_records["title"]["supplied_value"], "Supplied Title")
+        self.assertEqual(field_records["authors"]["public_value"], ["Public Author"])
+        self.assertEqual(field_records["authors"]["supplied_value"], ["Supplied Author"])
+        self.assertEqual(field_records["doi"]["decision"], "kept_public")
+        self.assertNotIn("mismatch", field_records["doi"])
+        self.assertEqual(
+            result["mismatched_supplied_fields"],
+            ["title", "authors", "year", "container"],
+        )
+        self.assertEqual(
+            [record["field"] for record in result["metadata_merge"]["mismatches"]],
+            ["title", "authors", "year", "container"],
+        )
         self.assertNotIn("warnings", result)
         self.assertEqual(result["resolution_quality"], "resolved_public")
 

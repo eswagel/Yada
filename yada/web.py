@@ -969,6 +969,7 @@ def _merge_supplied_metadata(item: ResolvedItem, source: SourceInput) -> dict[st
     unused: list[str] = []
     field_sources = _public_metadata_sources(item)
     work = _work_from_item(item)
+    public_values = _public_metadata_values(item, work)
 
     if supplied.get("authors"):
         if not item.authors:
@@ -1029,16 +1030,124 @@ def _merge_supplied_metadata(item: ResolvedItem, source: SourceInput) -> dict[st
 
     for field in unused:
         field_sources[field] = "unused_supplied"
+    field_records = _metadata_merge_field_records(field_sources, public_values, supplied, used, unused)
+    mismatches = [record for record in field_records if record.get("mismatch")]
     metadata_merge = {
         "fields": field_sources,
+        "field_records": field_records,
         "supplied_fields_used": used,
         "supplied_fields_unused": unused,
     }
-    return {
+    if mismatches:
+        metadata_merge["mismatches"] = mismatches
+    result = {
         "metadata_merge": metadata_merge,
         "supplied_fields_used": used,
         "supplied_fields_unused": unused,
     }
+    if mismatches:
+        result["mismatched_supplied_fields"] = [record["field"] for record in mismatches]
+    return result
+
+
+_PROVENANCE_FIELDS = ("title", "authors", "year", "container", "url", "doi", "arxiv")
+_IMPORTANT_MISMATCH_FIELDS = {"title", "authors", "year", "container"}
+
+
+def _metadata_merge_field_records(
+    field_sources: dict[str, str],
+    public_values: dict[str, Any],
+    supplied: dict[str, Any],
+    used: list[str],
+    unused: list[str],
+) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for field in _PROVENANCE_FIELDS:
+        public_value = public_values.get(field)
+        supplied_value = supplied.get(field)
+        if public_value in (None, "", []) and supplied_value in (None, "", []):
+            continue
+
+        record: dict[str, Any] = {"field": field}
+        if public_value not in (None, "", []):
+            record["public_value"] = public_value
+        if supplied_value not in (None, "", []):
+            record["supplied_value"] = supplied_value
+
+        if field in used:
+            record["decision"] = "used_supplied_fill"
+            record["reason"] = f"Public metadata did not include {field}; Yada filled it from caller-supplied input."
+        elif field in unused:
+            record["decision"] = "kept_public"
+            if _metadata_values_match(field, public_value, supplied_value):
+                record["reason"] = f"Public metadata already included {field}; supplied value matched and was not needed."
+            else:
+                record["reason"] = f"Public metadata already included {field}; Yada kept the public value and ignored the supplied value."
+        elif field_sources.get(field) == "public":
+            record["decision"] = "public_only"
+            record["reason"] = f"Public metadata supplied {field}; caller did not supply this field."
+        else:
+            continue
+
+        if (
+            field in _IMPORTANT_MISMATCH_FIELDS
+            and public_value not in (None, "", [])
+            and supplied_value not in (None, "", [])
+            and not _metadata_values_match(field, public_value, supplied_value)
+        ):
+            record["mismatch"] = True
+        records.append(record)
+    return records
+
+
+def _metadata_values_match(field: str, public_value: Any, supplied_value: Any) -> bool:
+    if field == "authors":
+        return _normalize_author_list(public_value) == _normalize_author_list(supplied_value)
+    return _normalize_metadata_scalar(public_value) == _normalize_metadata_scalar(supplied_value)
+
+
+def _normalize_author_list(value: Any) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        value = [value]
+    return [_normalize_metadata_scalar(author) for author in value if _normalize_metadata_scalar(author)]
+
+
+def _normalize_metadata_scalar(value: Any) -> str:
+    if value is None:
+        return ""
+    return re.sub(r"\s+", " ", str(value)).strip().casefold()
+
+
+def _public_metadata_values(item: ResolvedItem, work: dict[str, Any] | None = None) -> dict[str, Any]:
+    work = work or _work_from_item(item)
+    values: dict[str, Any] = {}
+    if item.title:
+        values["title"] = item.title
+    if item.authors:
+        values["authors"] = list(item.authors)
+    if item.year:
+        values["year"] = item.year
+    if container := _first(work.get("container-title")):
+        values["container"] = container
+    if item.url:
+        values["url"] = item.url
+    if item.doi:
+        values["doi"] = item.doi
+    if arxiv := _public_arxiv_value(item):
+        values["arxiv"] = arxiv
+    return values
+
+
+def _public_arxiv_value(item: ResolvedItem) -> str | None:
+    raw = item.raw if isinstance(item.raw, dict) else {}
+    if raw.get("archivePrefix") == "arXiv" and raw.get("eprint"):
+        return str(raw["eprint"])
+    csl = item.csl_json if isinstance(item.csl_json, dict) else {}
+    if csl.get("archivePrefix") == "arXiv" and csl.get("eprint"):
+        return str(csl["eprint"])
+    if raw.get("eprint") and raw.get("metadata_provider") == "arXiv":
+        return str(raw["eprint"])
+    return None
 
 
 def _supplied_metadata_fields(source: SourceInput) -> dict[str, Any]:
