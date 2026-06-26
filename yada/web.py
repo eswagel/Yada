@@ -82,6 +82,12 @@ class WebMetadataResolver:
             if arxiv_id:
                 return self._arxiv_work(arxiv_id)
 
+            if _is_pmlr_url(source.url):
+                return self._pmlr_work(source.url)
+
+            if openreview_id := _openreview_id_from_url(source.url):
+                return self._openreview_work(openreview_id, source.url)
+
             bio_server = _server_from_doi_or_url(source.url)
             bio_doi = _biorxiv_doi_from_text(source.url)
             if bio_server and bio_doi:
@@ -175,6 +181,28 @@ class WebMetadataResolver:
                 return self._biorxiv_work(doi, server)
             except WebMetadataError as exc:
                 errors.append(str(exc))
+        raise WebMetadataError("; ".join(errors))
+
+    def _pmlr_work(self, url: str) -> ResolvedItem:
+        body = self._request_text_cached(url)
+        bibtex = _extract_pmlr_bibtex(body)
+        if not bibtex:
+            raise WebMetadataError("PMLR page did not expose embedded BibTeX.")
+        return _item_from_bibtex(bibtex, url, provider="PMLR")
+
+    def _openreview_work(self, note_id: str, source_url: str) -> ResolvedItem:
+        errors = []
+        for base_url in ("https://api2.openreview.net", "https://api.openreview.net"):
+            for key in ("id", "forum"):
+                api_url = f"{base_url}/notes?{urllib.parse.urlencode({key: note_id})}"
+                try:
+                    data = self._request_json_cached(api_url)
+                    notes = data.get("notes") or []
+                    if notes:
+                        return _item_from_openreview(notes[0], source_url)
+                    errors.append(f"{base_url} returned no notes for {key}={note_id}.")
+                except WebMetadataError as exc:
+                    errors.append(str(exc))
         raise WebMetadataError("; ".join(errors))
 
     def _translation_server_work(self, url: str) -> ResolvedItem:
@@ -408,6 +436,77 @@ def _item_from_zotero_translation(item: dict[str, Any]) -> ResolvedItem:
     return item_result
 
 
+def _item_from_bibtex(bibtex: str, source_url: str, *, provider: str) -> ResolvedItem:
+    key, fields = _parse_bibtex_entry(bibtex)
+    title = fields.get("title") or "Untitled"
+    authors = _split_bibtex_authors(fields.get("author", ""))
+    year = _year_from_date(fields.get("year"))
+    doi = _clean_doi(fields.get("doi", "")) or None
+    url = fields.get("url") or source_url
+    work = {
+        "title": [title],
+        "author": [_name_to_crossref_author(author) for author in authors],
+        "published-online": {"date-parts": [[year]]} if year else {},
+        "container-title": [fields.get("booktitle") or fields.get("journal") or provider],
+        "volume": fields.get("volume"),
+        "page": fields.get("pages"),
+        "DOI": doi or "",
+        "URL": url,
+        "type": "paper-conference" if fields.get("booktitle") else "article",
+    }
+    item = ResolvedItem(
+        zotero_item_id=None,
+        citation_key=key or _citation_key(authors, title, year),
+        title=title,
+        authors=authors,
+        year=year,
+        doi=doi,
+        url=url,
+        csl_json=_crossref_to_csl(work, key or _citation_key(authors, title, year)),
+        raw={**fields, "metadata_provider": provider},
+    )
+    item.formatted_citation = _formatted_citation(authors, year)
+    item.formatted_bibliography_entry = _formatted_bibliography(work, authors, year)
+    item.bibtex = bibtex
+    return item
+
+
+def _item_from_openreview(note: dict[str, Any], source_url: str) -> ResolvedItem:
+    content = note.get("content") or {}
+    title = _openreview_value(content.get("title")) or "Untitled"
+    authors_value = _openreview_value(content.get("authors")) or []
+    authors = authors_value if isinstance(authors_value, list) else _split_bibtex_authors(str(authors_value))
+    venue = _openreview_value(content.get("venue")) or _openreview_value(content.get("venueid")) or "OpenReview"
+    year = _year_from_date(str(note.get("pdate") or note.get("cdate") or note.get("tcdate") or ""))
+    if not year:
+        year = _year_from_date(str(_openreview_value(content.get("year")) or ""))
+    url = source_url or f"https://openreview.net/forum?id={note.get('id') or note.get('forum')}"
+    citation_key = _citation_key(authors, title, year)
+    work = {
+        "title": [title],
+        "author": [_name_to_crossref_author(author) for author in authors],
+        "published-online": {"date-parts": [[year]]} if year else {},
+        "container-title": [venue],
+        "URL": url,
+        "type": "paper-conference",
+    }
+    item = ResolvedItem(
+        zotero_item_id=None,
+        citation_key=citation_key,
+        title=title,
+        authors=authors,
+        year=year,
+        doi=None,
+        url=url,
+        csl_json=_crossref_to_csl(work, citation_key),
+        raw={**note, "metadata_provider": "OpenReview"},
+    )
+    item.formatted_citation = _formatted_citation(authors, year)
+    item.formatted_bibliography_entry = _formatted_bibliography(work, authors, year)
+    item.bibtex = _bibtex(work, citation_key)
+    return item
+
+
 def _crossref_to_csl(work: dict[str, Any], citation_key: str) -> dict[str, Any]:
     doi = _clean_doi(work.get("DOI", ""))
     return {
@@ -503,6 +602,25 @@ def _bibliographic_query_from_url(url: str) -> str | None:
     return None
 
 
+def _is_pmlr_url(url: str) -> bool:
+    return urllib.parse.urlsplit(url).netloc.lower().endswith("proceedings.mlr.press")
+
+
+def _extract_pmlr_bibtex(html_body: str) -> str | None:
+    match = re.search(r'<code[^>]+id=["\']bibtex["\'][^>]*>(.*?)</code>', html_body, flags=re.DOTALL | re.IGNORECASE)
+    if not match:
+        return None
+    return html.unescape(re.sub(r"<[^>]+>", "", match.group(1))).strip()
+
+
+def _openreview_id_from_url(url: str) -> str | None:
+    parsed = urllib.parse.urlsplit(url)
+    if not parsed.netloc.lower().endswith("openreview.net"):
+        return None
+    query = urllib.parse.parse_qs(parsed.query)
+    return query.get("id", [None])[0]
+
+
 def _format_authors_apa(authors: list[str]) -> str:
     if not authors:
         return ""
@@ -565,6 +683,53 @@ def _clean_doi(value: str) -> str:
     value = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", value, flags=re.IGNORECASE)
     value = re.sub(r"^doi:\s*", "", value, flags=re.IGNORECASE)
     return value.rstrip(".,;")
+
+
+def _parse_bibtex_entry(bibtex: str) -> tuple[str | None, dict[str, str]]:
+    key_match = re.search(r"@\w+\s*\{\s*([^,\s]+)", bibtex)
+    key = key_match.group(1) if key_match else None
+    fields: dict[str, str] = {}
+    for match in re.finditer(r"(\w+)\s*=\s*([\{\"])", bibtex):
+        name = match.group(1).lower()
+        opener = match.group(2)
+        value, _ = _read_bibtex_value(bibtex, match.end(), opener)
+        fields[name] = re.sub(r"\s+", " ", value).strip()
+    return key, fields
+
+
+def _read_bibtex_value(text: str, start: int, opener: str) -> tuple[str, int]:
+    if opener == '"':
+        end = text.find('"', start)
+        return (text[start:end] if end != -1 else text[start:]), end
+    depth = 1
+    pos = start
+    while pos < len(text) and depth:
+        if text[pos] == "{":
+            depth += 1
+        elif text[pos] == "}":
+            depth -= 1
+        pos += 1
+    return text[start : pos - 1], pos
+
+
+def _split_bibtex_authors(value: str) -> list[str]:
+    if not value:
+        return []
+    return [_normalize_bibtex_author(author.strip()) for author in re.split(r"\s+and\s+", value) if author.strip()]
+
+
+def _normalize_bibtex_author(name: str) -> str:
+    name = name.strip("{} ")
+    if "," not in name:
+        return name
+    family, given = [part.strip() for part in name.split(",", 1)]
+    return f"{given} {family}".strip()
+
+
+def _openreview_value(value: Any) -> Any:
+    if isinstance(value, dict) and "value" in value:
+        return value["value"]
+    return value
 
 
 def _biorxiv_doi_from_text(value: str) -> str | None:

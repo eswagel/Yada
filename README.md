@@ -71,6 +71,17 @@ The default cache lives outside the working repository:
 - Windows: `%LOCALAPPDATA%\Yada\cache`
 - macOS/Linux: `$XDG_CACHE_HOME/yada` or `~/.cache/yada`
 
+## Direct Venue Support
+
+Yada has built-in URL resolvers for common ML sources:
+
+- arXiv: native arXiv API
+- bioRxiv/medRxiv: native bioRxiv API
+- PMLR: embedded BibTeX on `proceedings.mlr.press`
+- OpenReview: public OpenReview notes API
+
+These run before generic DOI extraction or translation-server fallback.
+
 ## Optional Zotero Translators
 
 Yada can use Zotero's translator ecosystem without copying translator files into this repo. Run `zotero/translation-server` separately, then point Yada at it:

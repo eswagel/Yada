@@ -6,8 +6,12 @@ from yada.web import (
     TranslationServerClient,
     _arxiv_id_from_text,
     _item_from_arxiv,
+    _item_from_bibtex,
     _item_from_crossref,
+    _item_from_openreview,
     _item_from_zotero_translation,
+    _openreview_id_from_url,
+    _extract_pmlr_bibtex,
     _split_biorxiv_authors,
     _title_similarity,
 )
@@ -124,6 +128,42 @@ class WebMetadataTest(unittest.TestCase):
             FakeClient().translate_url("https://example.test")
 
         self.assertEqual(len(ctx.exception.candidates), 2)
+
+    def test_pmlr_embedded_bibtex_maps_to_item(self):
+        html = """<code class="citecode" id="bibtex">@InProceedings{pmlr-v162-mirzadeh22a,
+          title = {Wide Neural Networks Forget Less Catastrophically},
+          author = {Mirzadeh, Seyed Iman and Chaudhry, Arslan},
+          booktitle = {Proceedings of the 39th International Conference on Machine Learning},
+          pages = {15699--15717},
+          year = {2022},
+          volume = {162},
+          url = {https://proceedings.mlr.press/v162/mirzadeh22a.html}
+        }</code>"""
+
+        bibtex = _extract_pmlr_bibtex(html)
+        item = _item_from_bibtex(bibtex, "https://proceedings.mlr.press/v162/mirzadeh22a.html", provider="PMLR")
+
+        self.assertEqual(item.citation_key, "pmlr-v162-mirzadeh22a")
+        self.assertEqual(item.authors, ["Seyed Iman Mirzadeh", "Arslan Chaudhry"])
+        self.assertIn("Wide Neural Networks", item.title)
+
+    def test_openreview_url_and_note_map_to_item(self):
+        url = "https://openreview.net/forum?id=abc123"
+        note = {
+            "id": "abc123",
+            "content": {
+                "title": {"value": "Scaling Laws for Transfer"},
+                "authors": {"value": ["Vinay Ramasesh", "Aitor Lewkowycz"]},
+                "venue": {"value": "ICLR 2022"},
+                "year": {"value": "2022"},
+            },
+        }
+
+        item = _item_from_openreview(note, url)
+
+        self.assertEqual(_openreview_id_from_url(url), "abc123")
+        self.assertEqual(item.raw["metadata_provider"], "OpenReview")
+        self.assertEqual(item.formatted_citation, "(Ramasesh & Lewkowycz, 2022)")
 
 
 if __name__ == "__main__":

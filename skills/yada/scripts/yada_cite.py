@@ -130,6 +130,20 @@ def url_work(
 ) -> dict[str, Any]:
     if arxiv_id := arxiv_id_from_text(url):
         return arxiv_work(arxiv_id, cache_dir=cache_dir, use_cache=use_cache)
+    if is_pmlr_url(url):
+        try:
+            return pmlr_work(url, cache_dir=cache_dir, use_cache=use_cache)
+        except CitationError:
+            if translation_server_url:
+                return translation_server_work(url, translation_server_url)
+            raise
+    if openreview_id := openreview_id_from_url(url):
+        try:
+            return openreview_work(openreview_id, url, cache_dir=cache_dir, use_cache=use_cache)
+        except CitationError:
+            if translation_server_url:
+                return translation_server_work(url, translation_server_url)
+            raise
     if (server := server_from_url(url)) and (bio_doi := biorxiv_doi_from_text(url)):
         return biorxiv_work(bio_doi, server, cache_dir=cache_dir, use_cache=use_cache)
     if query := bibliographic_query_from_url(url):
@@ -203,6 +217,38 @@ def biorxiv_work(doi: str, server: str, *, cache_dir: Path | None, use_cache: bo
     if not rows:
         raise CitationError(f"{server} found no entry for DOI {clean}.")
     return item_from_biorxiv(rows[-1], server)
+
+
+def pmlr_work(url: str, *, cache_dir: Path | None, use_cache: bool) -> dict[str, Any]:
+    body = request_text_cached(url, cache_dir=cache_dir, use_cache=use_cache)
+    bibtex = extract_pmlr_bibtex(body)
+    if not bibtex:
+        raise CitationError("PMLR page did not expose embedded BibTeX.")
+    return item_from_bibtex(bibtex, url, provider="PMLR")
+
+
+def openreview_work(
+    note_id: str,
+    source_url: str,
+    *,
+    cache_dir: Path | None,
+    use_cache: bool,
+) -> dict[str, Any]:
+    errors = []
+    for base_url in ("https://api2.openreview.net", "https://api.openreview.net"):
+        for key in ("id", "forum"):
+            api_url = f"{base_url}/notes?{urllib.parse.urlencode({key: note_id})}"
+            try:
+                data = request_json_cached(api_url, cache_dir=cache_dir, use_cache=use_cache)
+                notes = data.get("notes") or []
+                if len(notes) > 1:
+                    raise TranslationAmbiguous([candidate_summary(item_from_openreview(note, source_url)) for note in notes])
+                if notes:
+                    return item_from_openreview(notes[0], source_url)
+                errors.append(f"{base_url} returned no notes for {key}={note_id}.")
+            except CitationError as exc:
+                errors.append(str(exc))
+    raise CitationError("; ".join(errors))
 
 
 def translation_server_work(url: str, base_url: str) -> dict[str, Any]:
@@ -403,6 +449,69 @@ def item_from_zotero_translation(item: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def item_from_bibtex(bibtex: str, source_url: str, *, provider: str) -> dict[str, Any]:
+    key, fields = parse_bibtex_entry(bibtex)
+    title = fields.get("title") or "Untitled"
+    authors = split_bibtex_authors(fields.get("author", ""))
+    year = year_from_date(fields.get("year"))
+    doi = clean_doi(fields.get("doi", "")) or None
+    url = fields.get("url") or source_url
+    citation_key = key or citation_key_for(authors, title, year)
+    work = {
+        "title": [title],
+        "author": [name_to_crossref_author(author) for author in authors],
+        "published-online": {"date-parts": [[year]]} if year else {},
+        "container-title": [fields.get("booktitle") or fields.get("journal") or provider],
+        "volume": fields.get("volume"),
+        "page": fields.get("pages"),
+        "DOI": doi or "",
+        "URL": url,
+        "type": "paper-conference" if fields.get("booktitle") else "article",
+    }
+    item = item_payload(
+        provider=provider,
+        citation_key=citation_key,
+        title=title,
+        authors=authors,
+        year=year,
+        doi=doi,
+        url=url,
+        work=work,
+    )
+    item["bibtex"] = bibtex
+    return item
+
+
+def item_from_openreview(note: dict[str, Any], source_url: str) -> dict[str, Any]:
+    content = note.get("content") or {}
+    title = openreview_value(content.get("title")) or "Untitled"
+    authors_value = openreview_value(content.get("authors")) or []
+    authors = authors_value if isinstance(authors_value, list) else split_bibtex_authors(str(authors_value))
+    venue = openreview_value(content.get("venue")) or openreview_value(content.get("venueid")) or "OpenReview"
+    year = year_from_date(str(note.get("pdate") or note.get("cdate") or note.get("tcdate") or ""))
+    if not year:
+        year = year_from_date(str(openreview_value(content.get("year")) or ""))
+    url = source_url or f"https://openreview.net/forum?id={note.get('id') or note.get('forum')}"
+    work = {
+        "title": [title],
+        "author": [name_to_crossref_author(author) for author in authors],
+        "published-online": {"date-parts": [[year]]} if year else {},
+        "container-title": [venue],
+        "URL": url,
+        "type": "paper-conference",
+    }
+    return item_payload(
+        provider="OpenReview",
+        citation_key=citation_key_for(authors, title, year),
+        title=title,
+        authors=authors,
+        year=year,
+        doi=None,
+        url=url,
+        work=work,
+    )
+
+
 def candidate_summary(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "citation_key": item.get("citation_key"),
@@ -531,6 +640,29 @@ def bibliographic_query_from_url(url: str) -> str | None:
     return None
 
 
+def is_pmlr_url(url: str) -> bool:
+    return urllib.parse.urlsplit(url).netloc.lower().endswith("proceedings.mlr.press")
+
+
+def extract_pmlr_bibtex(html_body: str) -> str | None:
+    match = re.search(
+        r'<code[^>]+id=["\']bibtex["\'][^>]*>(.*?)</code>',
+        html_body,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    if not match:
+        return None
+    return html.unescape(re.sub(r"<[^>]+>", "", match.group(1))).strip()
+
+
+def openreview_id_from_url(url: str) -> str | None:
+    parsed = urllib.parse.urlsplit(url)
+    if not parsed.netloc.lower().endswith("openreview.net"):
+        return None
+    query = urllib.parse.parse_qs(parsed.query)
+    return query.get("id", [None])[0]
+
+
 def arxiv_id_from_text(value: str) -> str | None:
     parsed = urllib.parse.urlsplit(value)
     text = parsed.path if parsed.scheme and parsed.netloc else value
@@ -621,6 +753,53 @@ def clean_doi(value: str) -> str:
     value = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", value, flags=re.IGNORECASE)
     value = re.sub(r"^doi:\s*", "", value, flags=re.IGNORECASE)
     return value.rstrip(".,;")
+
+
+def parse_bibtex_entry(bibtex: str) -> tuple[str | None, dict[str, str]]:
+    key_match = re.search(r"@\w+\s*\{\s*([^,\s]+)", bibtex)
+    key = key_match.group(1) if key_match else None
+    fields: dict[str, str] = {}
+    for match in re.finditer(r"(\w+)\s*=\s*([\{\"])", bibtex):
+        name = match.group(1).lower()
+        opener = match.group(2)
+        value, _ = read_bibtex_value(bibtex, match.end(), opener)
+        fields[name] = re.sub(r"\s+", " ", value).strip()
+    return key, fields
+
+
+def read_bibtex_value(text: str, start: int, opener: str) -> tuple[str, int]:
+    if opener == '"':
+        end = text.find('"', start)
+        return (text[start:end] if end != -1 else text[start:]), end
+    depth = 1
+    pos = start
+    while pos < len(text) and depth:
+        if text[pos] == "{":
+            depth += 1
+        elif text[pos] == "}":
+            depth -= 1
+        pos += 1
+    return text[start : pos - 1], pos
+
+
+def split_bibtex_authors(value: str) -> list[str]:
+    if not value:
+        return []
+    return [normalize_bibtex_author(author.strip()) for author in re.split(r"\s+and\s+", value) if author.strip()]
+
+
+def normalize_bibtex_author(name: str) -> str:
+    name = name.strip("{} ")
+    if "," not in name:
+        return name
+    family, given = [part.strip() for part in name.split(",", 1)]
+    return f"{given} {family}".strip()
+
+
+def openreview_value(value: Any) -> Any:
+    if isinstance(value, dict) and "value" in value:
+        return value["value"]
+    return value
 
 
 def title_similarity(expected: str, actual: str) -> float:
