@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import unittest
 from pathlib import Path
@@ -36,6 +37,66 @@ class CliTest(unittest.TestCase):
 
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["placeholder_count"], 1)
+
+    def test_batch_json_reports_per_entry_status(self):
+        batch = Path(__file__).with_name("_batch_fixture.json")
+        batch.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "key": "ashkin1970",
+                            "doi": "10.1103/physrevlett.24.156",
+                            "title": "Acceleration and Trapping of Particles by Radiation Pressure",
+                            "authors": ["Arthur Ashkin"],
+                            "year": "1970",
+                            "container": "Physical Review Letters",
+                        },
+                        {"doi": "10.0000/not-real"},
+                        "not an object",
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(["--demo", "batch", str(batch)])
+        finally:
+            os.remove(batch)
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["status"], "completed")
+        self.assertEqual(payload["status_counts"], {"resolved": 1, "unresolved": 1, "invalid": 1})
+        self.assertEqual(payload["results"][0]["key"], "ashkin1970")
+        self.assertEqual(payload["results"][0]["citation_key"], "ashkin1970")
+        self.assertEqual(payload["results"][1]["status"], "unresolved")
+        self.assertEqual(payload["results"][2]["status"], "invalid")
+
+    def test_batch_jsonl_is_supported(self):
+        batch = Path(__file__).with_name("_batch_fixture.jsonl")
+        batch.write_text(
+            "\n".join(
+                [
+                    json.dumps({"url": "https://www.zotero.org/support/quick_start_guide"}),
+                    json.dumps({"title": "missing title"}),
+                ]
+            ),
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(["--demo", "batch", str(batch)])
+        finally:
+            os.remove(batch)
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["count"], 2)
+        self.assertEqual(payload["status_counts"], {"resolved": 1, "unresolved": 1})
 
 
 if __name__ == "__main__":

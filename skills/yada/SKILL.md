@@ -20,21 +20,32 @@ On macOS/Linux, the same script works with `python3`.
 
 ## Workflow
 
-1. Prefer the strongest identifier available: DOI first, then canonical publisher URL, then title.
-2. Run `scripts/yada_cite.py cite` for user-facing citation text, or `resolve` when the caller needs structured metadata, CSL JSON, or BibTeX.
+1. Pass all reliable evidence available. DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
+2. Run `scripts/yada_cite.py cite` for user-facing citation text, `resolve` when the caller needs structured metadata, CSL JSON, or BibTeX, or `batch` when there are multiple sources.
 3. Return the tool output as the source of truth. Do not invent missing citation fields.
-4. If the result is `unresolved`, say that Yada could not resolve the source and ask for a DOI, title, or alternate URL.
-5. Preserve `citation_key`, DOI, or URL in drafts so later calls can refer to the same source.
+4. For batch output, inspect each item in `results` independently; an unresolved item does not make the whole batch fail.
+5. If a URL alone returns `unresolved`, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already present in the draft or source page.
+6. If Yada resolves from caller-provided fields, `metadata_provider` is `Supplied metadata`; verify those fields came from the source or draft.
+7. If the result is still `unresolved`, say that Yada could not resolve the source and ask for a DOI, title, or alternate URL.
+8. Preserve `citation_key`, DOI, or URL in drafts so later calls can refer to the same source.
 
 ## Commands
 
-Use one input per call:
+Use one or more evidence fields per call:
 
 ```powershell
 python scripts/yada_cite.py cite --doi "10.1364/oe.442532"
 python scripts/yada_cite.py cite --url "https://opg.optica.org/oe/fulltext.cfm?uri=oe-29-23-37525"
+python scripts/yada_cite.py resolve --url "https://example.org/paper.pdf" --title "Exact paper title from the draft" --author "First Author" --year 2002
 python scripts/yada_cite.py cite --url "https://openreview.net/forum?id=..." --translation-server-url "http://127.0.0.1:1969"
 python scripts/yada_cite.py resolve --title "Analysis of complex multidimensional optical spectra by linear prediction"
+python scripts/yada_cite.py batch sources.json
+```
+
+Batch input may be a JSON array, an object with `items` or `entries`, or JSONL. Each entry supports `doi`, `url`, `arxiv`, `title`, optional supplied metadata fields `author`/`authors`, `year`, `container`, and optional `key`:
+
+```json
+{"items":[{"key":"swagel2021linear","doi":"10.1364/oe.442532","title":"Analysis of complex multidimensional optical spectra by linear prediction","authors":["E. Swagel","J. Paul"],"year":"2021","container":"Optics Express"}]}
 ```
 
 The script returns JSON. For `cite`, the main fields are:

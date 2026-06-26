@@ -55,7 +55,9 @@ yada resolve --doi "10.1364/oe.442532"
 yada cite --url "https://opg.optica.org/oe/fulltext.cfm?uri=oe-29-23-37525"
 yada cite --arxiv "2107.10724"
 yada resolve --title "Analysis of complex multidimensional optical spectra by linear prediction"
+yada resolve --url "https://example.org/paper.pdf" --title "Exact paper title from the draft" --author "First Author" --year 2002
 yada cite --doi "10.1364/oe.442532" --bibtex-only --key swagel2021linear
+yada batch sources.json
 ```
 
 Useful flags:
@@ -70,6 +72,36 @@ The default cache lives outside the working repository:
 
 - Windows: `%LOCALAPPDATA%\Yada\cache`
 - macOS/Linux: `$XDG_CACHE_HOME/yada` or `~/.cache/yada`
+
+## Batch citation resolution
+
+Use `yada batch` when an agent has several sources to resolve at once. The input can be a JSON array, an object with `items` or `entries`, or newline-delimited JSON (`.jsonl`). Each entry may include any combination of `doi`, `url`, `arxiv`, and `title`; optional supplied metadata fields `author`/`authors`, `year`, and `container`; plus an optional `key` to override the generated citation key for that item.
+
+```json
+{
+  "items": [
+    {
+      "key": "swagel2021linear",
+      "doi": "10.1364/oe.442532",
+      "title": "Analysis of complex multidimensional optical spectra by linear prediction",
+      "authors": ["E. Swagel", "J. Paul"],
+      "year": "2021",
+      "container": "Optics Express"
+    },
+    {
+      "url": "https://arxiv.org/abs/2107.10724",
+      "title": "Reproducibility of COVID-19 pre-prints"
+    }
+  ]
+}
+```
+
+```powershell
+yada --no-cache batch sources.json
+yada batch sources.jsonl --style apa
+```
+
+The command returns one structured JSON response with `results`. Each result has its own `status`, so unresolved or invalid entries do not fail the entire batch.
 
 ## Direct Venue Support
 
@@ -129,10 +161,13 @@ Agents should call Yada instead of formatting citations themselves.
 
 Preferred flow:
 
-1. Pass the strongest identifier available: DOI, arXiv ID, canonical URL, or exact title.
-2. Treat `status: resolved` as usable citation data.
-3. Treat `status: unresolved` as a stop condition. Do not invent missing fields.
-4. Preserve `citation_key`, DOI, arXiv ID, or URL in drafts so future calls refer to the same source.
+1. Pass all reliable evidence available: DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
+2. Use `yada batch` for multiple sources; inspect each item in `results` independently.
+3. Treat `status: resolved` as usable citation data.
+4. If a URL alone is unresolved, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already present in the draft or source page.
+5. If Yada resolves from caller-provided fields, `metadata_provider` is `Supplied metadata`; verify those fields came from the source or draft.
+6. Treat `status: unresolved` after evidence-combining as a stop condition for that item. Do not invent missing fields.
+7. Preserve `citation_key`, DOI, arXiv ID, or URL in drafts so future calls refer to the same source.
 
 Example response shape:
 

@@ -25,7 +25,8 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.command in {"resolve", "cite"}:
-        source = SourceInput(doi=args.doi, url=args.url, arxiv=args.arxiv, title=args.title)
+        ensure_source_arg(args, parser)
+        source = source_from_args(args)
         result = resolver.resolve(source, style=args.style)
         if result["status"] == "resolved" and args.key:
             apply_key_override(result, args.key)
@@ -46,6 +47,20 @@ def main(argv: list[str] | None = None) -> int:
             }
         print_json(result)
         return 0 if result["status"] == "resolved" else 2
+
+    if args.command == "batch":
+        try:
+            entries = load_batch_entries(Path(args.input))
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            parser.error(str(exc))
+        result = resolve_batch(
+            entries,
+            resolver=resolver,
+            style=args.style,
+            source_path=Path(args.input),
+        )
+        print_json(result)
+        return 0
 
     if args.command == "check":
         result = check_draft(Path(args.draft))
@@ -79,6 +94,10 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--bibtex-only", action="store_true", help="Print only the resolved BibTeX entry.")
         command.add_argument("--key", help="Override the generated citation key.")
 
+    batch = subparsers.add_parser("batch", help="Resolve multiple citation inputs from a JSON or JSONL file.")
+    batch.add_argument("input", help="JSON array/object or JSONL file containing citation inputs.")
+    batch.add_argument("--style", default="apa", help="CSL style name, such as apa or chicago-note-bibliography.")
+
     check = subparsers.add_parser("check", help="Find structured citation placeholders in a draft.")
     check.add_argument("draft", help="Markdown or text file to scan.")
 
@@ -86,11 +105,143 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def add_source_args(parser: argparse.ArgumentParser) -> None:
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--doi")
-    group.add_argument("--url")
-    group.add_argument("--arxiv")
-    group.add_argument("--title")
+    parser.add_argument("--doi")
+    parser.add_argument("--url")
+    parser.add_argument("--arxiv")
+    parser.add_argument("--title")
+    parser.add_argument("--author", action="append", dest="authors", help="Author name; repeat for multiple authors.")
+    parser.add_argument("--year", help="Publication year to use if public metadata cannot resolve the source.")
+    parser.add_argument("--container", help="Journal, venue, proceedings, website, or collection title.")
+
+
+def ensure_source_arg(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    if not any((args.doi, args.url, args.arxiv, args.title)):
+        parser.error("resolve/cite requires at least one of --doi, --url, --arxiv, or --title.")
+
+
+def source_from_args(args: argparse.Namespace) -> SourceInput:
+    return SourceInput(
+        doi=args.doi,
+        url=args.url,
+        arxiv=args.arxiv,
+        title=args.title,
+        authors=tuple(args.authors or ()),
+        year=args.year,
+        container=args.container,
+    )
+
+
+def load_batch_entries(path: Path) -> list[dict]:
+    text = path.read_text(encoding="utf-8")
+    if not text.strip():
+        raise ValueError(f"{path} is empty.")
+
+    if path.suffix.lower() == ".jsonl":
+        entries = []
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{path}:{line_number}: invalid JSONL entry: {exc.msg}") from exc
+            entries.append(entry)
+        return normalize_batch_entries(entries)
+
+    payload = json.loads(text)
+    if isinstance(payload, dict):
+        if isinstance(payload.get("items"), list):
+            payload = payload["items"]
+        elif isinstance(payload.get("entries"), list):
+            payload = payload["entries"]
+    return normalize_batch_entries(payload)
+
+
+def normalize_batch_entries(payload: object) -> list[dict]:
+    if not isinstance(payload, list):
+        raise ValueError("Batch input must be a JSON array, an object with items/entries, or JSONL objects.")
+    return [entry if isinstance(entry, dict) else {"__yada_invalid_entry__": entry} for entry in payload]
+
+
+def resolve_batch(entries: list[dict], *, resolver, style: str, source_path: Path) -> dict:
+    results = []
+    for index, entry in enumerate(entries):
+        results.append(resolve_batch_entry(entry, index=index, resolver=resolver, style=style))
+
+    status_counts: dict[str, int] = {}
+    for result in results:
+        status = str(result.get("status", "unknown"))
+        status_counts[status] = status_counts.get(status, 0) + 1
+
+    return {
+        "status": "completed",
+        "mode": getattr(resolver, "mode", None),
+        "style": style,
+        "input": str(source_path),
+        "count": len(results),
+        "status_counts": status_counts,
+        "results": results,
+    }
+
+
+def resolve_batch_entry(entry: dict, *, index: int, resolver, style: str) -> dict:
+    key = entry.get("key") if isinstance(entry.get("key"), str) else None
+    item = {"index": index}
+    if key:
+        item["key"] = key
+
+    if "__yada_invalid_entry__" in entry:
+        return {
+            **item,
+            "status": "invalid",
+            "input": entry["__yada_invalid_entry__"],
+            "message": "Batch entry must be a JSON object.",
+        }
+
+    source = SourceInput(
+        doi=string_or_none(entry.get("doi")),
+        url=string_or_none(entry.get("url")),
+        arxiv=string_or_none(entry.get("arxiv")),
+        title=string_or_none(entry.get("title")),
+        authors=tuple(strings_from_entry(entry.get("authors") or entry.get("author"))),
+        year=string_or_none(entry.get("year")),
+        container=string_or_none(entry.get("container")),
+    )
+    if not any((source.doi, source.url, source.arxiv, source.title)):
+        return {
+            **item,
+            "status": "invalid",
+            "input": {
+                field: entry[field]
+                for field in ("doi", "url", "arxiv", "title", "author", "authors", "year", "container")
+                if field in entry
+            },
+            "message": "Batch entry requires at least one of doi, url, arxiv, or title.",
+        }
+
+    result = resolver.resolve(source, style=style)
+    if result.get("status") == "resolved" and key:
+        apply_key_override(result, key)
+    return {**item, **result}
+
+
+def string_or_none(value: object) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return str(value)
+
+
+def strings_from_entry(value: object) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return [string for item in value if (string := string_or_none(item))]
+    if string := string_or_none(value):
+        return [string]
+    return []
 
 
 def check_draft(path: Path) -> dict:
