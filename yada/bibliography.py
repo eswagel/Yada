@@ -141,7 +141,48 @@ def compact_bibliography_summary(result: dict, report_output: Path | None, agent
         "warnings_by_key": result.get("warnings_by_key", {}),
         "warning_details_by_key": result.get("warning_details_by_key", {}),
         "bibtex_quality": result.get("bibtex_quality", empty_bibtex_quality_report()),
+        "agent_summary": agent_bibliography_summary(result),
     }
+
+
+def agent_bibliography_summary(result: dict) -> dict:
+    review_needed_keys = [str(item.get("key")) for item in result.get("needs_review", []) if item.get("key") is not None]
+    unresolved = unresolved_keys(result.get("results", []))
+    bibtex_quality = result.get("bibtex_quality", empty_bibtex_quality_report())
+    high_risk_review_keys = dedupe_preserving_order(
+        [
+            *unresolved,
+            *high_risk_needs_review_keys(result.get("needs_review", [])),
+            *[str(key) for key in bibtex_quality.get("affected_keys", [])],
+        ]
+    )
+    high_risk_review_key_set = set(high_risk_review_keys)
+    lower_risk_review_keys = [key for key in review_needed_keys if key not in high_risk_review_key_set]
+    return {
+        "entries_written": result.get("resolved_count", 0) if result.get("bibtex_output") else 0,
+        "unresolved_keys": unresolved,
+        "review_needed_keys": review_needed_keys,
+        "high_risk_review_keys": high_risk_review_keys,
+        "lower_risk_review_count": len(lower_risk_review_keys),
+        "artifacts": {
+            "markdown_output": result.get("markdown_output"),
+            "bibtex_output": result.get("bibtex_output"),
+            "report_output": result.get("report_output"),
+            "agent_report_output": result.get("agent_report_output"),
+        },
+        "bibtex_quality_status": bibtex_quality.get("status", "ok"),
+    }
+
+
+def high_risk_needs_review_keys(needs_review: list[dict]) -> list[str]:
+    high_risk_keys = []
+    for item in needs_review:
+        key = item.get("key")
+        if key is None:
+            continue
+        if item.get("status") != "resolved" or "warnings" in item.get("reasons", []):
+            high_risk_keys.append(str(key))
+    return high_risk_keys
 
 
 def bibliography_rerun_command(
