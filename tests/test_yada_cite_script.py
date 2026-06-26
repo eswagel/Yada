@@ -63,6 +63,10 @@ class YadaCiteScriptTest(unittest.TestCase):
         self.assertEqual(payload["mode"], "detect_only")
         self.assertTrue(payload["requires_confirmation"])
         self.assertIn("docker run", payload["recommended"]["command"])
+        self.assertIn("127.0.0.1:1969:1969", payload["recommended"]["command"])
+        self.assertIn("docker stop", payload["recommended"]["stop"])
+        self.assertIn("temporary helper", payload["security"]["lifetime"])
+        self.assertIn("untrusted", payload["security"]["output_handling"])
 
     def test_malformed_json_returns_unresolved_json(self):
         with patch.object(yada_cite, "request_text_cached", return_value="{bad-json"):

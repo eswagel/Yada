@@ -139,7 +139,11 @@ class CliTest(unittest.TestCase):
         self.assertEqual(payload["mode"], "detect_only")
         self.assertTrue(payload["requires_confirmation"])
         self.assertIn("docker run", payload["recommended"]["command"])
+        self.assertIn("127.0.0.1:1969:1969", payload["recommended"]["command"])
+        self.assertIn("docker stop", payload["recommended"]["stop"])
         self.assertIn("explicit confirmation", payload["agent_action"])
+        self.assertIn("temporary helper", payload["security"]["lifetime"])
+        self.assertIn("untrusted", payload["security"]["output_handling"])
 
 
 if __name__ == "__main__":
