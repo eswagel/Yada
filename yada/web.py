@@ -660,14 +660,25 @@ def _warning_detail(
     *,
     url: str | None = None,
 ) -> dict[str, Any]:
+    severity, priority = _warning_severity_and_priority(code)
     detail: dict[str, Any] = {
         "code": code,
+        "severity": severity,
+        "priority": priority,
         "message": message,
         "suggested_actions": suggested_actions,
     }
     if url:
         detail["url"] = url
     return detail
+
+
+def _warning_severity_and_priority(code: str) -> tuple[str, int]:
+    if code in {"metadata_conflict", "identifier_lookup_failed", "non_record_platform_page"}:
+        return "high", 100
+    if code in {"supplied_metadata_field_fill", "unsupported_source_type"}:
+        return "low", 10
+    return "medium", 50
 
 
 def _has_warning_detail(details: list[dict[str, Any]], detail: dict[str, Any]) -> bool:

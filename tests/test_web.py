@@ -415,6 +415,8 @@ class WebMetadataTest(unittest.TestCase):
             ["title", "authors", "year", "container"],
         )
         self.assertEqual(result["warning_details"][0]["code"], "metadata_conflict")
+        self.assertEqual(result["warning_details"][0]["severity"], "high")
+        self.assertEqual(result["warning_details"][0]["priority"], 100)
         self.assertIn("title, authors, year, container", result["warning_details"][0]["message"])
         self.assertEqual(result["resolution_quality"], "resolved_partial")
 
@@ -701,6 +703,7 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(result["status"], "resolved")
         self.assertEqual(result["metadata_provider"], "Supplied metadata")
         self.assertEqual(result["warning_details"][0]["code"], "identifier_lookup_failed")
+        self.assertEqual(result["warning_details"][0]["severity"], "high")
         self.assertIn("DOI metadata lookup failed", result["warning_details"][0]["message"])
 
     def test_bad_arxiv_supplied_fallback_carries_identifier_warning(self):
@@ -747,6 +750,7 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(result["status"], "resolved")
         self.assertEqual(result["metadata_provider"], "Supplied metadata")
         self.assertEqual(result["warning_details"][0]["code"], "non_record_platform_page")
+        self.assertEqual(result["warning_details"][0]["severity"], "high")
 
     def test_file_download_warning_is_fallback_when_crossref_metadata_is_complete(self):
         class FailingTranslationClient:

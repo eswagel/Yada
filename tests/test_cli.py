@@ -464,6 +464,68 @@ class CliTest(unittest.TestCase):
         self.assertEqual(payload["warnings_by_key"], {})
         self.assertEqual(payload["warning_details_by_key"], {})
 
+    def test_batch_summary_prioritizes_high_risk_metadata_conflict(self):
+        payload = {
+            "results": [
+                {
+                    "index": 0,
+                    "key": "routine",
+                    "status": "resolved",
+                    "metadata_provider": "Crossref",
+                    "authors": ["Ada Lovelace"],
+                    "year": "2024",
+                    "warnings": ["Filled missing public metadata fields from caller-supplied input: container."],
+                    "warning_details": [
+                        {
+                            "code": "supplied_metadata_field_fill",
+                            "message": "Filled missing public metadata fields from caller-supplied input: container.",
+                            "suggested_actions": ["Verify supplied fields."],
+                        }
+                    ],
+                },
+                {
+                    "index": 1,
+                    "key": "wrong-doi",
+                    "status": "resolved",
+                    "metadata_provider": "Crossref",
+                    "authors": ["Public Author"],
+                    "year": "2024",
+                    "warnings": ["Public metadata conflicts with caller-supplied metadata for: title."],
+                    "warning_details": [
+                        {
+                            "code": "supplied_metadata_field_fill",
+                            "message": "Filled missing public metadata fields from caller-supplied input: container.",
+                            "suggested_actions": ["Verify supplied fields."],
+                        },
+                        {
+                            "code": "metadata_conflict",
+                            "message": "Public metadata conflicts with caller-supplied metadata for: title.",
+                            "suggested_actions": ["Verify that the DOI and title describe the same work."],
+                        },
+                    ],
+                },
+            ]
+        }
+
+        add_batch_review_summary(payload)
+        compact = compact_batch_summary(
+            {
+                **payload,
+                "status": "completed",
+                "count": 2,
+                "status_counts": {"resolved": 2},
+            },
+            "out.json",
+        )
+
+        self.assertEqual(payload["high_risk_review_keys"], ["wrong-doi"])
+        self.assertEqual(payload["needs_review"][0]["key"], "wrong-doi")
+        self.assertEqual(payload["needs_review"][0]["priority_review"], "high")
+        self.assertEqual(payload["warning_details_by_key"]["wrong-doi"][0]["code"], "metadata_conflict")
+        self.assertEqual(payload["warning_details_by_key"]["wrong-doi"][0]["severity"], "high")
+        self.assertEqual(payload["warning_details_by_key"]["routine"][0]["severity"], "low")
+        self.assertEqual(compact["high_risk_review_keys"], ["wrong-doi"])
+
     def test_bibliography_writes_markdown_and_bibtex_from_json_sources(self):
         source = Path(__file__).with_name("_bibliography_sources.json")
         markdown = Path(__file__).with_name("_bibliography_cleaned.md")
@@ -992,6 +1054,41 @@ class CliTest(unittest.TestCase):
                 if path.exists():
                     os.remove(path)
 
+    def test_bibliography_prioritizes_wrong_doi_title_mismatch(self):
+        source = Path(__file__).with_name("_bibliography_priority_sources.json")
+        markdown = Path(__file__).with_name("_bibliography_priority_cleaned.md")
+        bibtex = Path(__file__).with_name("_bibliography_priority.bib")
+        source.write_text("[]", encoding="utf-8")
+        entries = [
+            {"key": "routine", "title": "Routine Source"},
+            {"key": "wrong-doi", "title": "Wrong DOI Source"},
+        ]
+        try:
+            result = build_bibliography(
+                entries,
+                resolver=PriorityReviewResolver(),
+                style="apa",
+                source_path=source,
+                markdown_output=markdown,
+                bibtex_output=bibtex,
+            )
+            compact = compact_bibliography_summary(result, None)
+            cleaned = markdown.read_text(encoding="utf-8")
+            references_bib = bibtex.read_text(encoding="utf-8")
+
+            self.assertEqual(result["high_risk_review_keys"], ["wrong-doi"])
+            self.assertEqual(compact["high_risk_review_keys"], ["wrong-doi"])
+            self.assertLess(cleaned.index("**wrong-doi:**"), cleaned.index("**routine:**"))
+            self.assertIn("High-risk review: warnings", cleaned)
+            self.assertIn("High-risk warning `metadata_conflict`", cleaned)
+            self.assertLess(references_bib.index("HIGH-RISK warning metadata_conflict"), references_bib.index("warning supplied_metadata_field_fill"))
+            wrong_block = next(block for block in references_bib.strip().split("\n\n") if "@article{wrong-doi" in block)
+            self.assertTrue(wrong_block.startswith("% Yada review: HIGH-RISK warning metadata_conflict"))
+        finally:
+            for path in (source, markdown, bibtex):
+                if path.exists():
+                    os.remove(path)
+
     def test_bibliography_bibtex_quality_findings_are_reported_and_commented(self):
         source = Path(__file__).with_name("_bibliography_quality_sources.json")
         markdown = Path(__file__).with_name("_bibliography_quality_cleaned.md")
@@ -1222,6 +1319,58 @@ class ReviewResolver:
             "style": style,
             "input": {"title": source.title},
             "message": "No reliable metadata found.",
+        }
+
+
+class PriorityReviewResolver:
+    mode = "priority-review-test"
+
+    def resolve(self, source, *, style):
+        base = {
+            "status": "resolved",
+            "mode": self.mode,
+            "style": style,
+            "metadata_provider": "Crossref",
+            "input": {"title": source.title},
+            "title": source.title,
+            "authors": ["P. Author"],
+            "year": "2026",
+            "formatted_bibliography_entry": f"Author, P. (2026). {source.title}.",
+        }
+        if source.title == "Wrong DOI Source":
+            return {
+                **base,
+                "citation_key": "wrong-doi",
+                "warnings": [
+                    "Public metadata conflicts with caller-supplied metadata for: title.",
+                    "Filled missing public metadata fields from caller-supplied input: container.",
+                ],
+                "warning_details": [
+                    {
+                        "code": "supplied_metadata_field_fill",
+                        "message": "Filled missing public metadata fields from caller-supplied input: container.",
+                        "suggested_actions": ["Verify supplied fields."],
+                    },
+                    {
+                        "code": "metadata_conflict",
+                        "message": "Public metadata conflicts with caller-supplied metadata for: title.",
+                        "suggested_actions": ["Verify that the DOI and title describe the same work."],
+                    },
+                ],
+                "bibtex": "@article{wrong-doi,\n  author={Author, P.},\n  title={Wrong DOI Source},\n  journal={Journal of Priority Tests},\n  year={2026}\n}",
+            }
+        return {
+            **base,
+            "citation_key": "routine",
+            "warnings": ["Filled missing public metadata fields from caller-supplied input: container."],
+            "warning_details": [
+                {
+                    "code": "supplied_metadata_field_fill",
+                    "message": "Filled missing public metadata fields from caller-supplied input: container.",
+                    "suggested_actions": ["Verify supplied fields."],
+                }
+            ],
+            "bibtex": "@article{routine,\n  author={Author, P.},\n  title={Routine Source},\n  journal={Journal of Priority Tests},\n  year={2026}\n}",
         }
 
 
