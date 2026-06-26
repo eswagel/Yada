@@ -1,0 +1,4 @@
+interface:
+  display_name: "Yada"
+  short_description: "Cite sources with Yada metadata lookup"
+  default_prompt: "Use $yada to cite this source without hand-writing citation metadata."
