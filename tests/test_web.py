@@ -483,6 +483,54 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(result["csl_json"]["type"], "document")
         self.assertIn("@misc{", result["bibtex"])
 
+    def test_common_source_type_hints_map_to_csl_and_bibtex_types(self):
+        cases = [
+            ("dataset", "dataset", "@misc{"),
+            ("technical report", "report", "@techreport{"),
+            ("book", "book", "@book{"),
+            ("book chapter", "chapter", "@incollection{"),
+            ("journal article", "article-journal", "@article{"),
+            ("white paper", "report", "@techreport{"),
+            ("manual", "document", "@misc{"),
+            ("standard", "standard", "@techreport{"),
+            ("patent", "patent", "@misc{"),
+            ("presentation", "speech", "@misc{"),
+            ("podcast", "broadcast", "@misc{"),
+            ("newspaper article", "article-newspaper", "@article{"),
+            ("encyclopedia entry", "entry-encyclopedia", "@incollection{"),
+            ("working paper", "report", "@techreport{"),
+        ]
+
+        for source_type, csl_type, bibtex_prefix in cases:
+            with self.subTest(source_type=source_type):
+                item = _item_from_supplied_source(
+                    SourceInput(
+                        title="Common Source",
+                        authors=("Ada Lovelace",),
+                        year="1843",
+                        container="Example Container",
+                        source_type=source_type,
+                    )
+                )
+                self.assertIsNotNone(item)
+                self.assertTrue(web._apply_source_type_hint(item, web._normalize_source_type(source_type)))
+                self.assertEqual(item.csl_json["type"], csl_type)
+                self.assertIn(bibtex_prefix, item.bibtex)
+
+    def test_thesis_alias_maps_to_phdthesis_bibtex(self):
+        item = _item_from_supplied_source(
+            SourceInput(
+                title="Analytical Engine Notes",
+                authors=("Ada Lovelace",),
+                year="1843",
+                container="Example University",
+            )
+        )
+
+        self.assertTrue(web._apply_source_type_hint(item, web._normalize_source_type("dissertation")))
+        self.assertEqual(item.csl_json["type"], "thesis")
+        self.assertIn("@phdthesis{", item.bibtex)
+
     def test_source_type_hint_can_make_webpage_article_like(self):
         resolver = WebMetadataResolver(use_cache=False)
         resolver._request_text_cached = lambda url: "<html><title>Workshop Paper</title></html>"

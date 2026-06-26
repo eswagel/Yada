@@ -277,7 +277,14 @@ def add_source_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--author", action="append", dest="authors", help="Author name; repeat for multiple authors.")
     parser.add_argument("--year", help="Publication year to use if public metadata cannot resolve the source.")
     parser.add_argument("--container", help="Journal, venue, proceedings, website, or collection title.")
-    parser.add_argument("--source-type", help="Citation type hint, such as software, website, blog, preprint, conference, article, or documentation.")
+    parser.add_argument(
+        "--source-type",
+        help=(
+            "Citation type hint, such as article, journal article, conference paper, preprint, "
+            "book, report, dataset, software, documentation, website, blog post, standard, "
+            "patent, legal case, presentation, video, podcast, newspaper article, encyclopedia entry, or working paper."
+        ),
+    )
 
 
 def ensure_source_arg(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:

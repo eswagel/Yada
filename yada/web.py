@@ -463,7 +463,7 @@ class WebMetadataResolver:
                 "unsupported_source_type",
                 f"Unsupported source_type hint ignored: {source.source_type}.",
                 [
-                    "Use a conservative source_type such as software, website, blog, preprint, conference, article, or documentation.",
+                    "Use a common source_type such as article, book, report, dataset, software, website, preprint, conference paper, or documentation.",
                     "Omit source_type to use Yada's detected source type.",
                 ],
             )
@@ -1232,19 +1232,70 @@ def _work_from_item(item: ResolvedItem) -> dict[str, Any]:
 _SOURCE_TYPE_HINTS = {
     "article": "article",
     "article-journal": "article-journal",
+    "audio": "broadcast",
     "blog": "post-weblog",
+    "blog-post": "post-weblog",
     "blogpost": "post-weblog",
+    "book": "book",
+    "book-chapter": "chapter",
+    "broadcast": "broadcast",
+    "case": "legal_case",
+    "chapter": "chapter",
     "conference": "paper-conference",
-    "conferencepaper": "paper-conference",
     "conference-paper": "paper-conference",
-    "documentation": "document",
+    "conferencepaper": "paper-conference",
+    "dataset": "dataset",
+    "dissertation": "thesis",
+    "doctoral-dissertation": "thesis",
+    "doctoral-thesis": "thesis",
     "document": "document",
+    "documentation": "document",
+    "encyclopedia": "entry-encyclopedia",
+    "encyclopedia-entry": "entry-encyclopedia",
+    "entry-encyclopedia": "entry-encyclopedia",
+    "journal": "article-journal",
+    "journal-article": "article-journal",
+    "journalarticle": "article-journal",
+    "legal-case": "legal_case",
+    "legal_case": "legal_case",
+    "legislation": "legislation",
+    "magazine": "article-magazine",
+    "magazine-article": "article-magazine",
+    "master-thesis": "thesis",
+    "manual": "document",
+    "masters-thesis": "thesis",
+    "mastersthesis": "thesis",
+    "motion-picture": "motion_picture",
+    "newspaper": "article-newspaper",
+    "newspaper-article": "article-newspaper",
     "paper-conference": "paper-conference",
+    "patent": "patent",
+    "phd-dissertation": "thesis",
+    "phd-thesis": "thesis",
+    "podcast": "broadcast",
     "posted-content": "posted-content",
     "preprint": "posted-content",
+    "presentation": "speech",
+    "proceedings-article": "paper-conference",
+    "report": "report",
     "software": "software",
-    "website": "webpage",
+    "spec": "standard",
+    "specification": "standard",
+    "speech": "speech",
+    "slides": "speech",
+    "standard": "standard",
+    "statute": "legislation",
+    "technical-report": "report",
+    "techreport": "report",
+    "thesis": "thesis",
+    "video": "motion_picture",
+    "web-page": "webpage",
     "webpage": "webpage",
+    "website": "webpage",
+    "white-paper": "report",
+    "whitepaper": "report",
+    "working-paper": "report",
+    "workingpaper": "report",
 }
 
 
@@ -1340,20 +1391,33 @@ def _formatted_bibliography(work: dict[str, Any], authors: list[str], year: str 
 
 
 def _bibtex(work: dict[str, Any], citation_key: str) -> str:
+    container = _first(work.get("container-title"))
     fields = {
         "title": _first(work.get("title")),
         "author": " and ".join(_bibtex_author(author) for author in work.get("author", [])),
         "year": _year_from_crossref(work),
-        "journal": _first(work.get("container-title")),
-        "volume": work.get("volume"),
-        "number": work.get("issue"),
-        "pages": work.get("page"),
         "doi": _clean_doi(work.get("DOI", "")),
         "url": work.get("URL"),
         "archivePrefix": work.get("archivePrefix"),
         "eprint": work.get("eprint"),
     }
     entry_type = _bibtex_entry_type(work, fields)
+    if entry_type == "book":
+        fields["publisher"] = container
+    elif entry_type == "incollection":
+        fields["booktitle"] = container
+        fields["pages"] = work.get("page")
+    elif entry_type in {"phdthesis", "mastersthesis"}:
+        fields["school"] = container
+    elif entry_type == "techreport":
+        fields["institution"] = container
+    elif entry_type == "misc":
+        fields["howpublished"] = container
+    else:
+        fields["journal"] = container
+        fields["volume"] = work.get("volume")
+        fields["number"] = work.get("issue")
+        fields["pages"] = work.get("page")
     lines = [f"@{entry_type}{{{citation_key},"]
     for key, value in fields.items():
         if value:
@@ -1368,6 +1432,8 @@ def _bibtex_entry_type(work: dict[str, Any], fields: dict[str, Any]) -> str:
     work_type = str(work.get("type") or "").lower()
     article_types = {
         "article",
+        "article-magazine",
+        "article-newspaper",
         "article-journal",
         "conference",
         "conferencepaper",
@@ -1378,18 +1444,37 @@ def _bibtex_entry_type(work: dict[str, Any], fields: dict[str, Any]) -> str:
         "preprint",
         "proceedings-article",
     }
+    book_types = {"book"}
+    collection_types = {"chapter", "entry-encyclopedia"}
+    report_types = {"report", "standard"}
+    thesis_types = {"thesis"}
     web_types = {
+        "broadcast",
         "blogpost",
         "computerprogram",
+        "dataset",
         "document",
         "documentation",
+        "legal_case",
+        "legislation",
+        "motion_picture",
+        "patent",
         "post-weblog",
         "software",
+        "speech",
         "website",
         "webpage",
     }
     if work_type in article_types:
         return "article"
+    if work_type in book_types:
+        return "book"
+    if work_type in collection_types:
+        return "incollection"
+    if work_type in thesis_types:
+        return "phdthesis"
+    if work_type in report_types:
+        return "techreport"
     if work_type in web_types:
         return "misc"
     if fields.get("doi") or fields.get("archivePrefix") or fields.get("eprint"):
