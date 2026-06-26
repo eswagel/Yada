@@ -119,7 +119,7 @@ Batch output includes `resolution_quality_counts`, `needs_review`, and `warnings
 
 ## Bibliography workflow
 
-Use `yada bibliography` when an agent needs cleaned bibliography artifacts from a structured source list. The command reuses batch resolution, then writes cleaned markdown and BibTeX files while still printing a structured JSON result.
+Use `yada bibliography` to build cleaned bibliography artifacts from a structured source list. The command reuses batch resolution, then writes cleaned markdown and BibTeX files while still printing a structured JSON result.
 
 ```powershell
 yada bibliography agent_testing\yada_sources.json --markdown-output agent_testing\REFERENCES_CLEANED.md --bibtex-output agent_testing\REFERENCES.bib

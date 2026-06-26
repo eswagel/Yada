@@ -22,16 +22,17 @@ On macOS/Linux, the same script works with `python3`.
 
 1. For any bibliography/reference-file task or any task with webpage/documentation/software URLs, run `python scripts/yada_cite.py doctor` before resolving sources.
 2. If `doctor` returns `needs_setup` and the task is a bibliography/reference-file task with non-DOI webpage/documentation/software URLs, stop before resolving the full bibliography. Tell the user Yada still works for DOI/arXiv/direct metadata, but webpage citations are less reliable until Zotero translation-server is configured. Route to the Yada Zotero setup workflow.
-3. Pass all reliable evidence available. DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
-4. Run `scripts/yada_cite.py cite` for user-facing citation text, `resolve` when the caller needs structured metadata, CSL JSON, or BibTeX, or `batch` when there are multiple sources.
-5. Return the tool output as the source of truth. Do not invent missing citation fields.
-6. For large batch output, use `--output path` so full JSON is saved to disk instead of truncated in terminal logs.
-7. For batch output, inspect `status_counts`, `resolution_quality_counts`, `needs_review`, `warnings_by_key`, and each item in `results`; an unresolved item does not make the whole batch fail.
-8. Treat `warnings` and `needs_review` as actionable. If a result warns that Zotero is not configured, report that limitation and scrutinize webpage metadata before using it.
-9. If a URL alone returns `unresolved`, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already present in the draft or source page.
-10. If Yada resolves from caller-provided fields, `metadata_provider` is `Supplied metadata` and `resolution_quality` is `resolved_supplied`; verify those fields came from the source or draft.
-11. If the result is still `unresolved`, say that Yada could not resolve the source and ask for a DOI, title, or alternate URL.
-12. Preserve `citation_key`, DOI, or URL in drafts so later calls can refer to the same source.
+3. For multiple sources, fill out a structured JSON/JSONL source list before running Yada. Each entry should include the best available DOI, arXiv ID, URL, exact title, authors, year, venue/container, and desired `key`.
+4. Pass all reliable evidence available. DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
+5. Run `scripts/yada_cite.py cite` for user-facing citation text, `resolve` when the caller needs structured metadata, CSL JSON, or BibTeX, `batch` for multiple source records, or `bibliography` for cleaned Markdown and BibTeX artifacts from a structured source list.
+6. Return the tool output as the source of truth. Do not invent missing citation fields.
+7. For large batch output, use `--output path` so full JSON is saved to disk instead of truncated in terminal logs.
+8. For batch output, inspect `status_counts`, `resolution_quality_counts`, `needs_review`, `warnings_by_key`, and each item in `results`; an unresolved item does not make the whole batch fail.
+9. Treat `warnings` and `needs_review` as actionable. If a result warns that Zotero is not configured, report that limitation and scrutinize webpage metadata before using it.
+10. If a URL alone returns `unresolved`, retry with exact title, DOI, arXiv ID, authors, year, venue, or other identifiers already available.
+11. If Yada resolves from caller-provided fields, `metadata_provider` is `Supplied metadata` and `resolution_quality` is `resolved_supplied`; verify those fields before treating the citation as final.
+12. If the result is still `unresolved`, say that Yada could not resolve the source and ask for a DOI, title, or alternate URL.
+13. Preserve `citation_key`, DOI, or URL in drafts so later calls can refer to the same source.
 
 ## Commands
 
@@ -73,7 +74,7 @@ For `resolve`, also use:
 - `csl_json`
 - `bibtex`
 
-For high-level reference files, use `bibliography` with the same structured JSON/JSONL input accepted by `batch`. Do not pass raw markdown notes to `bibliography`; create a JSON/JSONL source list first. The command writes cleaned markdown and BibTeX files, defaulting to `INPUT_STEM_CLEANED.md` and `INPUT_STEM.bib`, and prints JSON with per-item statuses. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON for review.
+For bibliography artifacts, use `bibliography` with the same structured JSON/JSONL input accepted by `batch`. The command writes cleaned markdown and BibTeX files, defaulting to `INPUT_STEM_CLEANED.md` and `INPUT_STEM.bib`, and prints JSON with per-item statuses. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON for review.
 
 ## Runtime
 
