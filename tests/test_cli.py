@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from yada.bibliography import build_bibliography
+from yada.bibliography import build_bibliography, compact_bibliography_summary
 from yada.cli import add_batch_review_summary, check_draft, compact_batch_summary, main
 
 
@@ -882,6 +882,61 @@ class CliTest(unittest.TestCase):
                 if path.exists():
                     os.remove(path)
 
+    def test_bibliography_bibtex_quality_findings_are_reported_and_commented(self):
+        source = Path(__file__).with_name("_bibliography_quality_sources.json")
+        markdown = Path(__file__).with_name("_bibliography_quality_cleaned.md")
+        bibtex = Path(__file__).with_name("_bibliography_quality.bib")
+        source.write_text("[]", encoding="utf-8")
+        entries = [
+            {"title": "First Source"},
+            {"title": "Second Source"},
+            {"title": "Mojibake Source"},
+            {"title": "Broken Source"},
+        ]
+        try:
+            result = build_bibliography(
+                entries,
+                resolver=QualityResolver(),
+                style="apa",
+                source_path=source,
+                markdown_output=markdown,
+                bibtex_output=bibtex,
+            )
+            summary = result["bibtex_quality"]
+            self.assertEqual(summary["status"], "needs_review")
+            compact = compact_bibliography_summary(result, None)
+            self.assertEqual(compact["bibtex_quality"]["status"], "needs_review")
+            self.assertNotIn("results", compact)
+            self.assertIn("first", summary["findings_by_key"])
+            self.assertIn("second", summary["findings_by_key"])
+            self.assertIn("mojibake", summary["findings_by_key"])
+            self.assertIn("broken", summary["findings_by_key"])
+            codes = [finding["code"] for finding in summary["findings"]]
+            self.assertIn("bibtex_duplicate_key", codes)
+            self.assertIn("bibtex_missing_important_field", codes)
+            self.assertIn("bibtex_mojibake_suspected", codes)
+            self.assertIn("bibtex_structure_invalid", codes)
+            mojibake_finding = next(finding for finding in summary["findings"] if finding["code"] == "bibtex_mojibake_suspected")
+            self.assertEqual(mojibake_finding["field"], "title")
+            self.assertTrue(mojibake_finding["details"]["marker"])
+            missing_finding = next(
+                finding
+                for finding in summary["findings"]
+                if finding["code"] == "bibtex_missing_important_field" and finding["key"] == "first"
+            )
+            self.assertEqual(missing_finding["entry_type"], "article")
+            self.assertEqual(missing_finding["field"], "journal")
+
+            references_bib = bibtex.read_text(encoding="utf-8")
+            self.assertIn("% Yada review: BibTeX quality bibtex_duplicate_key", references_bib)
+            self.assertIn("BibTeX quality bibtex_mojibake_suspected", references_bib)
+            self.assertIn("BibTeX quality bibtex_structure_invalid", references_bib)
+            self.assertIn("% Yada review: BibTeX quality summary:", references_bib)
+        finally:
+            for path in (source, markdown, bibtex):
+                if path.exists():
+                    os.remove(path)
+
     def test_bibliography_rejects_markdown_input(self):
         source = Path(__file__).with_name("_references_fixture.md")
         source.write_text(
@@ -1048,7 +1103,7 @@ class ReviewResolver:
                 "title": source.title,
                 "authors": ["S. Scholar"],
                 "year": "2025",
-                "bibtex": "@article{strong,\n  author={Scholar, S.},\n  title={Strong Source},\n  year={2025}\n}",
+                "bibtex": "@article{strong,\n  author={Scholar, S.},\n  title={Strong Source},\n  journal={Journal of Strong Tests},\n  year={2025}\n}",
                 "formatted_bibliography_entry": "Scholar, S. (2025). Strong Source.",
             }
         return {
@@ -1057,6 +1112,46 @@ class ReviewResolver:
             "style": style,
             "input": {"title": source.title},
             "message": "No reliable metadata found.",
+        }
+
+
+class QualityResolver:
+    mode = "quality-test"
+
+    def resolve(self, source, *, style):
+        base = {
+            "status": "resolved",
+            "mode": self.mode,
+            "style": style,
+            "metadata_provider": "Crossref",
+            "input": {"title": source.title},
+            "title": source.title,
+            "authors": ["Q. Author"],
+            "year": "2026",
+            "formatted_bibliography_entry": f"Author, Q. (2026). {source.title}.",
+        }
+        if source.title == "First Source":
+            return {
+                **base,
+                "citation_key": "first",
+                "bibtex": "@article{duplicateKey,\n  author={Author, Q.},\n  title={First Source},\n  year={2026}\n}",
+            }
+        if source.title == "Second Source":
+            return {
+                **base,
+                "citation_key": "second",
+                "bibtex": "@article{duplicateKey,\n  author={Author, Q.},\n  title={Second Source},\n  journal={Journal of Tests},\n  year={2026}\n}",
+            }
+        if source.title == "Mojibake Source":
+            return {
+                **base,
+                "citation_key": "mojibake",
+                "bibtex": "@misc{mojibake,\n  title={Fran\u00c3\u00a7ois and metadata},\n  year={2026}\n}",
+            }
+        return {
+            **base,
+            "citation_key": "broken",
+            "bibtex": "@misc{broken,\n  title={Broken Source,\n  year={2026}\n}",
         }
 
 

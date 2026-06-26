@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from pathlib import Path
 from typing import Callable
@@ -31,6 +32,7 @@ def build_bibliography(
     preserve_bibliography_fields(batch["results"], entries)
     resolved = [item for item in batch["results"] if item.get("status") == "resolved"]
     unresolved = [item for item in batch["results"] if item.get("status") != "resolved"]
+    bibtex_quality = check_bibtex_quality(resolved)
     markdown = bibliography_markdown(
         batch["results"],
         batch.get("needs_review", []),
@@ -42,6 +44,7 @@ def build_bibliography(
         batch.get("needs_review", []),
         batch.get("warnings_by_key", {}),
         batch.get("warning_details_by_key", {}),
+        bibtex_quality,
         include_unresolved_summary=bool(bibtex_output and not markdown_output and not report_output),
     )
 
@@ -63,6 +66,7 @@ def build_bibliography(
         "needs_review": batch.get("needs_review", []),
         "warnings_by_key": batch.get("warnings_by_key", {}),
         "warning_details_by_key": batch.get("warning_details_by_key", {}),
+        "bibtex_quality": bibtex_quality,
         "markdown_output": str(markdown_output) if markdown_output else None,
         "bibtex_output": str(bibtex_output) if bibtex_output else None,
         "report_output": str(report_output) if report_output else None,
@@ -111,6 +115,7 @@ def agent_bibliography_report(result: dict) -> dict:
         "review_needed_keys": [str(item.get("key")) for item in result.get("needs_review", []) if item.get("key") is not None],
         "warnings_by_key": result.get("warnings_by_key", {}),
         "warning_details_by_key": result.get("warning_details_by_key", {}),
+        "bibtex_quality": result.get("bibtex_quality", empty_bibtex_quality_report()),
     }
 
 
@@ -132,6 +137,7 @@ def compact_bibliography_summary(result: dict, report_output: Path | None, agent
         "needs_review": result.get("needs_review", []),
         "warnings_by_key": result.get("warnings_by_key", {}),
         "warning_details_by_key": result.get("warning_details_by_key", {}),
+        "bibtex_quality": result.get("bibtex_quality", empty_bibtex_quality_report()),
     }
 
 
@@ -290,9 +296,11 @@ def bibliography_bibtex(
     needs_review: list[dict] | None = None,
     warnings_by_key: dict | None = None,
     warning_details_by_key: dict | None = None,
+    bibtex_quality: dict | None = None,
     include_unresolved_summary: bool = False,
 ) -> str:
     review_by_key = review_items_by_key(needs_review or [])
+    quality_by_key = (bibtex_quality or {}).get("findings_by_key", {})
     entries = []
     for result in results:
         if not result.get("bibtex"):
@@ -302,6 +310,7 @@ def bibliography_bibtex(
             review_by_key.get(result_key(result), {}),
             warnings_by_key or {},
             warning_details_by_key or {},
+            quality_by_key,
         )
         entry = str(result["bibtex"]).strip()
         entries.append("\n".join([*comments, entry]) if comments else entry)
@@ -309,6 +318,8 @@ def bibliography_bibtex(
         summary = bibtex_unresolved_summary(needs_review or [], warnings_by_key or {}, warning_details_by_key or {})
         if summary:
             entries.append(summary)
+    if entries and bibtex_quality and bibtex_quality.get("status") != "ok":
+        entries.append(bibtex_quality_summary_comments(bibtex_quality))
     return "\n\n".join(entries).rstrip() + ("\n" if entries else "")
 
 
@@ -354,11 +365,12 @@ def bibtex_review_comments(
     review_item: dict,
     warnings_by_key: dict,
     warning_details_by_key: dict,
+    quality_by_key: dict | None = None,
 ) -> list[str]:
     if result.get("status") != "resolved":
         return []
 
-    reasons = bibtex_review_reasons(result, review_item, warnings_by_key, warning_details_by_key)
+    reasons = bibtex_review_reasons(result, review_item, warnings_by_key, warning_details_by_key, quality_by_key or {})
     actions = bibtex_review_actions(result, warning_details_by_key)
     if not reasons:
         return []
@@ -374,6 +386,7 @@ def bibtex_review_reasons(
     review_item: dict,
     warnings_by_key: dict,
     warning_details_by_key: dict,
+    quality_by_key: dict,
 ) -> list[str]:
     key = result_key(result)
     reasons = []
@@ -397,7 +410,19 @@ def bibtex_review_reasons(
         reasons.append(f"warning {code}")
     if (result.get("warnings") or warnings_by_key.get(key)) and not warning_codes:
         reasons.append("warnings")
+    for finding in quality_by_key.get(key, []):
+        if isinstance(finding, dict) and finding.get("code"):
+            reasons.append(f"BibTeX quality {finding['code']}")
     return dedupe_preserving_order(reasons)
+
+
+def bibtex_quality_summary_comments(bibtex_quality: dict) -> str:
+    finding_count = len(bibtex_quality.get("findings", []))
+    affected_keys = bibtex_quality.get("affected_keys", [])
+    key_text = ", ".join(str(key) for key in affected_keys) if affected_keys else "unknown"
+    return "% Yada review: " + bibtex_comment_text(
+        f"BibTeX quality summary: {finding_count} finding{'s' if finding_count != 1 else ''} affecting {key_text}"
+    )
 
 
 def bibtex_review_actions(result: dict, warning_details_by_key: dict) -> list[str]:
@@ -426,6 +451,293 @@ def dedupe_preserving_order(values: list[str]) -> list[str]:
             deduped.append(value)
             seen.add(value)
     return deduped
+
+
+def empty_bibtex_quality_report() -> dict:
+    return {
+        "status": "ok",
+        "finding_count": 0,
+        "affected_keys": [],
+        "findings": [],
+        "findings_by_key": {},
+    }
+
+
+def check_bibtex_quality(results: list[dict]) -> dict:
+    findings: list[dict] = []
+    key_occurrences: dict[str, list[dict]] = {}
+
+    for result in results:
+        bibtex = str(result.get("bibtex") or "")
+        parsed = parse_bibtex_entry(bibtex)
+        parsed["result"] = result
+        key = parsed.get("key") or result_key(result)
+        key_occurrences.setdefault(str(key), []).append(result)
+
+        for message in parsed.get("structural_errors", []):
+            findings.append(
+                bibtex_quality_finding(
+                    result,
+                    code="bibtex_structure_invalid",
+                    message=message,
+                    entry_type=parsed.get("entry_type"),
+                    suggested_actions=["Inspect the generated BibTeX entry and retry with stronger source metadata if needed."],
+                )
+            )
+
+        for field, value in sorted(parsed.get("fields", {}).items()):
+            marker = mojibake_marker(value)
+            if marker:
+                findings.append(
+                    bibtex_quality_finding(
+                        result,
+                        code="bibtex_mojibake_suspected",
+                        message=f"Field `{field}` contains likely mojibake or replacement characters.",
+                        entry_type=parsed.get("entry_type"),
+                        field=field,
+                        details={"marker": marker},
+                        suggested_actions=["Verify the source encoding and correct the affected BibTeX field before publishing."],
+                    )
+                )
+
+        for missing_field in missing_important_bibtex_fields(parsed):
+            findings.append(
+                bibtex_quality_finding(
+                    result,
+                    code="bibtex_missing_important_field",
+                    message=f"@{parsed.get('entry_type') or 'unknown'} entry is missing important field `{missing_field}`.",
+                    entry_type=parsed.get("entry_type"),
+                    field=missing_field,
+                    suggested_actions=["Check the source metadata and add the missing field when available."],
+                )
+            )
+
+    for key, occurrences in sorted(key_occurrences.items()):
+        if key and len(occurrences) > 1:
+            for result in occurrences:
+                findings.append(
+                    bibtex_quality_finding(
+                        result,
+                        code="bibtex_duplicate_key",
+                        message=f"BibTeX key `{key}` appears {len(occurrences)} times in the generated bibliography.",
+                        suggested_actions=["Assign unique citation keys before using this bibliography."],
+                    )
+                )
+
+    if not findings:
+        return empty_bibtex_quality_report()
+
+    findings_by_key: dict[str, list[dict]] = {}
+    for finding in findings:
+        findings_by_key.setdefault(str(finding.get("key") or "unknown"), []).append(finding)
+    return {
+        "status": "needs_review",
+        "finding_count": len(findings),
+        "affected_keys": sorted(findings_by_key),
+        "findings": findings,
+        "findings_by_key": findings_by_key,
+    }
+
+
+def bibtex_quality_finding(
+    result: dict,
+    *,
+    code: str,
+    message: str,
+    entry_type: object = None,
+    field: str | None = None,
+    details: dict | None = None,
+    suggested_actions: list[str] | None = None,
+) -> dict:
+    finding = {
+        "code": code,
+        "severity": "warning",
+        "key": result_key(result),
+        "index": result.get("index"),
+        "message": message,
+        "suggested_actions": suggested_actions or [],
+    }
+    if entry_type:
+        finding["entry_type"] = str(entry_type)
+    if field:
+        finding["field"] = field
+    if details:
+        finding["details"] = details
+    return finding
+
+
+IMPORTANT_BIBTEX_FIELDS_BY_TYPE = {
+    "article": ("author", "title", "journal", "year"),
+    "book": ("title", "year", "publisher"),
+    "inbook": ("author", "title", "chapter", "publisher", "year"),
+    "incollection": ("author", "title", "booktitle", "publisher", "year"),
+    "inproceedings": ("author", "title", "booktitle", "year"),
+    "conference": ("author", "title", "booktitle", "year"),
+    "techreport": ("author", "title", "institution", "year"),
+    "phdthesis": ("author", "title", "school", "year"),
+    "mastersthesis": ("author", "title", "school", "year"),
+    "misc": ("title",),
+}
+
+
+def missing_important_bibtex_fields(parsed: dict) -> list[str]:
+    entry_type = str(parsed.get("entry_type") or "").lower()
+    fields = parsed.get("fields", {})
+    required = IMPORTANT_BIBTEX_FIELDS_BY_TYPE.get(entry_type)
+    if not required:
+        return []
+
+    missing = [field for field in required if not fields.get(field)]
+    if entry_type == "book" and "author" not in fields and "editor" not in fields:
+        missing.append("author_or_editor")
+    return missing
+
+
+MOJIBAKE_MARKERS = (
+    "\ufffd",
+    "\u00c3",
+    "\u00c2",
+    "\u00e2\u20ac",
+    "\u00e2\u20ac\u2122",
+    "\u00e2\u20ac\u0153",
+    "\u00e2\u20ac\ufffd",
+    "\u00e2\u20ac\u201c",
+    "\u00e2\u20ac\u201d",
+    "\u00f0\u0178",
+)
+
+
+def mojibake_marker(value: str) -> str | None:
+    return next((marker for marker in MOJIBAKE_MARKERS if marker in value), None)
+
+
+def parse_bibtex_entry(bibtex: str) -> dict:
+    text = bibtex.strip()
+    errors: list[str] = []
+    if not text:
+        return {"entry_type": None, "key": None, "fields": {}, "structural_errors": ["BibTeX entry is empty."]}
+
+    brace_error = balanced_braces_error(text)
+    if brace_error:
+        errors.append(brace_error)
+
+    match = re.search(r"@([A-Za-z]+)\s*([\{\(])", text)
+    if not match:
+        return {
+            "entry_type": None,
+            "key": None,
+            "fields": {},
+            "structural_errors": [*errors, "BibTeX entry does not start with a recognizable @type{key, ...} structure."],
+        }
+
+    entry_type = match.group(1).lower()
+    opener = match.group(2)
+    closer = "}" if opener == "{" else ")"
+    body_start = match.end()
+    body_end = matching_entry_close(text, body_start - 1, opener, closer)
+    if body_end is None:
+        body_end = len(text)
+        errors.append(f"BibTeX @{entry_type} entry is missing its closing `{closer}`.")
+
+    body = text[body_start:body_end]
+    key, fields_text = split_bibtex_key_and_fields(body)
+    if not key:
+        errors.append(f"BibTeX @{entry_type} entry is missing a citation key.")
+    elif re.search(r"\s", key):
+        errors.append(f"BibTeX key `{key}` contains whitespace.")
+
+    fields, field_errors = parse_bibtex_fields(fields_text)
+    errors.extend(field_errors)
+    return {
+        "entry_type": entry_type,
+        "key": key,
+        "fields": fields,
+        "structural_errors": dedupe_preserving_order(errors),
+    }
+
+
+def balanced_braces_error(text: str) -> str | None:
+    depth = 0
+    for char in text:
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth < 0:
+                return "BibTeX entry has a closing brace without a matching opening brace."
+    if depth:
+        return "BibTeX entry has unbalanced braces."
+    return None
+
+
+def matching_entry_close(text: str, opener_index: int, opener: str, closer: str) -> int | None:
+    depth = 0
+    for index in range(opener_index, len(text)):
+        char = text[index]
+        if char == opener:
+            depth += 1
+        elif char == closer:
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def split_bibtex_key_and_fields(body: str) -> tuple[str | None, str]:
+    comma = body.find(",")
+    if comma == -1:
+        return body.strip() or None, ""
+    return body[:comma].strip() or None, body[comma + 1 :]
+
+
+def parse_bibtex_fields(text: str) -> tuple[dict[str, str], list[str]]:
+    fields: dict[str, str] = {}
+    errors: list[str] = []
+    index = 0
+    while index < len(text):
+        match = re.search(r"([A-Za-z][A-Za-z0-9_-]*)\s*=", text[index:])
+        if not match:
+            break
+        name = match.group(1).lower()
+        value_start = index + match.end()
+        while value_start < len(text) and text[value_start].isspace():
+            value_start += 1
+        value, value_end, error = read_bibtex_field_value(text, value_start)
+        if error:
+            errors.append(f"BibTeX field `{name}` {error}")
+        fields[name] = value.strip()
+        index = value_end + 1
+    return fields, dedupe_preserving_order(errors)
+
+
+def read_bibtex_field_value(text: str, start: int) -> tuple[str, int, str | None]:
+    if start >= len(text):
+        return "", start, "has no value."
+    opener = text[start]
+    if opener == "{":
+        depth = 1
+        index = start + 1
+        while index < len(text):
+            if text[index] == "{":
+                depth += 1
+            elif text[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[start + 1 : index], index, None
+            index += 1
+        return text[start + 1 :], len(text), "has an unterminated braced value."
+    if opener == '"':
+        index = start + 1
+        while index < len(text):
+            if text[index] == '"' and text[index - 1] != "\\":
+                return text[start + 1 : index], index, None
+            index += 1
+        return text[start + 1 :], len(text), "has an unterminated quoted value."
+
+    comma = text.find(",", start)
+    if comma == -1:
+        comma = len(text)
+    return text[start:comma], comma, None
 
 
 def section_from_result(result: dict) -> str | None:
