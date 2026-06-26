@@ -1,0 +1,42 @@
+import contextlib
+import io
+import os
+import unittest
+from pathlib import Path
+
+from yada_yada.cli import check_draft, main
+
+
+class CliTest(unittest.TestCase):
+    def test_cli_demo_resolve(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(["--demo", "resolve", "--doi", "10.1103/physrevlett.24.156"])
+
+        self.assertEqual(code, 0)
+        self.assertIn('"status": "resolved"', output.getvalue())
+        self.assertIn("Ashkin", output.getvalue())
+
+    def test_cli_cite_keeps_provenance_keys(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(["--demo", "cite", "--doi", "10.1103/physrevlett.24.156"])
+
+        self.assertEqual(code, 0)
+        self.assertIn('"resolved_by": null', output.getvalue())
+        self.assertIn('"message": null', output.getvalue())
+
+    def test_check_draft(self):
+        draft = Path(__file__).with_name("_draft_fixture.md")
+        draft.write_text("Claim text [[cite:doi=10.1103/physrevlett.24.156]].\n", encoding="utf-8")
+        try:
+            result = check_draft(draft)
+        finally:
+            os.remove(draft)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["placeholder_count"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
