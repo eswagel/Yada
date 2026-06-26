@@ -205,7 +205,8 @@ class WebMetadataResolver:
         ):
             match = re.search(pattern, body, flags=re.IGNORECASE)
             if match:
-                return _clean_doi(html.unescape(match.group(1)))
+                doi = match.group(1) if match.lastindex else match.group(0)
+                return _clean_doi(html.unescape(doi))
         return None
 
     def _crossref_work(self, doi: str) -> ResolvedItem:

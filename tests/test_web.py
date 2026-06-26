@@ -98,6 +98,15 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(_arxiv_id_from_text("https://arxiv.org/pdf/2107.10724.pdf"), "2107.10724")
         self.assertEqual(_arxiv_id_from_text("arXiv:2107.10724v2"), "2107.10724v2")
 
+    def test_doi_from_url_accepts_whole_match_doi_pattern(self):
+        resolver = WebMetadataResolver(use_cache=False)
+
+        with patch("yada.web._request_text", return_value="<html><body>https://doi.org/10.1145/3287560.3287596</body></html>"):
+            self.assertEqual(
+                resolver._doi_from_url("https://example.test/paper"),
+                "10.1145/3287560.3287596",
+            )
+
     def test_arxiv_xml_maps_to_item(self):
         xml = """<?xml version="1.0" encoding="UTF-8"?>
         <feed xmlns="http://www.w3.org/2005/Atom">
