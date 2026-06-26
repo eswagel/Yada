@@ -232,6 +232,44 @@ class CliTest(unittest.TestCase):
         self.assertEqual(compact["warning_details_by_key"], payload["warning_details_by_key"])
         self.assertEqual(compact["fallback_warning_details_by_key"], payload["fallback_warning_details_by_key"])
 
+    def test_batch_summary_does_not_review_fallback_only_file_download_warning(self):
+        payload = {
+            "results": [
+                {
+                    "index": 0,
+                    "key": "clean",
+                    "status": "resolved",
+                    "metadata_provider": "Crossref",
+                    "title": "Reliable Crossref Result",
+                    "authors": ["Ada Lovelace"],
+                    "year": "2024",
+                    "doi": "10.0000/example",
+                    "fallback_warnings": [
+                        "URL appears to point to a file, download endpoint, or binary document rather than a canonical scholarly landing page; citation metadata may be limited."
+                    ],
+                    "fallback_warning_details": [
+                        {
+                            "code": "file_download_url_not_canonical",
+                            "message": "URL appears to point to a file, download endpoint, or binary document rather than a canonical scholarly landing page; citation metadata may be limited.",
+                            "suggested_actions": ["Find and retry with a DOI or arXiv ID."],
+                            "url": "https://example.test/files/paper.pdf",
+                        }
+                    ],
+                }
+            ]
+        }
+
+        add_batch_review_summary(payload)
+
+        self.assertEqual(payload["needs_review"], [])
+        self.assertEqual(payload["resolution_quality_counts"], {"resolved_public": 1})
+        self.assertEqual(
+            payload["fallback_warning_details_by_key"]["clean"][0]["code"],
+            "file_download_url_not_canonical",
+        )
+        self.assertEqual(payload["warnings_by_key"], {})
+        self.assertEqual(payload["warning_details_by_key"], {})
+
     def test_bibliography_writes_markdown_and_bibtex_from_json_sources(self):
         source = Path(__file__).with_name("_bibliography_sources.json")
         markdown = Path(__file__).with_name("_bibliography_cleaned.md")

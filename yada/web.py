@@ -38,6 +38,8 @@ class WebMetadataResolver:
         self.fallback_warning_details: list[dict[str, Any]] = []
         self._pending_fallback_warnings: list[str] = []
         self._pending_fallback_warning_details: list[dict[str, Any]] = []
+        self._pending_file_download_warnings: list[str] = []
+        self._pending_file_download_warning_details: list[dict[str, Any]] = []
         self.translation_server = (
             None
             if translation_server_url in {None, "", "none"}
@@ -52,6 +54,8 @@ class WebMetadataResolver:
         self.fallback_warning_details = []
         self._pending_fallback_warnings = []
         self._pending_fallback_warning_details = []
+        self._pending_file_download_warnings = []
+        self._pending_file_download_warning_details = []
         try:
             item = self._resolve_item(source)
         except TranslationAmbiguous as exc:
@@ -63,6 +67,7 @@ class WebMetadataResolver:
             )
         except _METADATA_FAILURES as exc:
             result = unresolved_response(source, mode=self.mode, message=str(exc))
+            self._classify_pending_file_download_warnings(result)
             self._attach_warnings(result)
             return result
 
@@ -70,6 +75,7 @@ class WebMetadataResolver:
         result["resolved_by"] = "web-metadata"
         result["metadata_provider"] = item.raw.get("metadata_provider", "Crossref")
         result["zotero_item_id"] = None
+        self._classify_pending_file_download_warnings(result)
         self._classify_pending_fallback_warnings(result["metadata_provider"])
         self._attach_warnings(result)
         if result["metadata_provider"] == "Supplied metadata":
@@ -336,7 +342,7 @@ class WebMetadataResolver:
     def _warn_if_file_download_url(self, url: str) -> None:
         if not _looks_like_file_download_url(url):
             return
-        self._add_warning(
+        self._add_pending_file_download_warning(
             "file_download_url_not_canonical",
             (
                 "URL appears to point to a file, download endpoint, or binary document rather than a canonical "
@@ -378,6 +384,20 @@ class WebMetadataResolver:
         if message not in self._pending_fallback_warnings:
             self._pending_fallback_warnings.append(message)
 
+    def _add_pending_file_download_warning(
+        self,
+        code: str,
+        message: str,
+        suggested_actions: list[str],
+        *,
+        url: str | None = None,
+    ) -> None:
+        detail = _warning_detail(code, message, suggested_actions, url=url)
+        if not _has_warning_detail(self._pending_file_download_warning_details, detail):
+            self._pending_file_download_warning_details.append(detail)
+        if message not in self._pending_file_download_warnings:
+            self._pending_file_download_warnings.append(message)
+
     def _attach_warnings(self, result: dict[str, Any]) -> None:
         if self.warnings:
             result["warnings"] = list(dict.fromkeys(self.warnings))
@@ -399,6 +419,18 @@ class WebMetadataResolver:
             self.warning_details.extend(self._pending_fallback_warning_details)
         self._pending_fallback_warnings = []
         self._pending_fallback_warning_details = []
+
+    def _classify_pending_file_download_warnings(self, result: dict[str, Any]) -> None:
+        if not self._pending_file_download_warnings:
+            return
+        if _file_download_warning_is_fallback(result):
+            self.fallback_warnings.extend(self._pending_file_download_warnings)
+            self.fallback_warning_details.extend(self._pending_file_download_warning_details)
+        else:
+            self.warnings = [*self._pending_file_download_warnings, *self.warnings]
+            self.warning_details = [*self._pending_file_download_warning_details, *self.warning_details]
+        self._pending_file_download_warnings = []
+        self._pending_file_download_warning_details = []
 
 
 class WebMetadataError(RuntimeError):
@@ -423,6 +455,16 @@ _FALLBACK_WARNING_PROVIDERS = {
     "OpenReview",
     "Crossref",
     "Supplied metadata",
+}
+
+
+_STRONG_PUBLIC_METADATA_PROVIDERS = {
+    "arXiv",
+    "PMLR",
+    "OpenReview",
+    "Crossref",
+    "biorxiv",
+    "medrxiv",
 }
 
 
@@ -507,6 +549,18 @@ def _resolution_quality(result: dict[str, Any]) -> str:
     if result.get("warnings") or not result.get("authors") or not result.get("year"):
         return "resolved_partial"
     return "resolved_public"
+
+
+def _file_download_warning_is_fallback(result: dict[str, Any]) -> bool:
+    if result.get("status") != "resolved":
+        return False
+    if result.get("metadata_provider") not in _STRONG_PUBLIC_METADATA_PROVIDERS:
+        return False
+    return _has_complete_core_metadata(result)
+
+
+def _has_complete_core_metadata(result: dict[str, Any]) -> bool:
+    return bool(result.get("title") and result.get("authors") and result.get("year"))
 
 
 def _warning_detail(

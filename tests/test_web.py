@@ -339,6 +339,71 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(result["formatted_citation"], "(Kahana & Adler, 2002)")
         self.assertEqual(result["warning_details"][0]["code"], "file_download_url_not_canonical")
 
+    def test_file_download_warning_is_fallback_when_crossref_metadata_is_complete(self):
+        class FailingTranslationClient:
+            def translate_url(self, url):
+                raise WebMetadataError("Translation server returned no translated items.")
+
+        resolver = WebMetadataResolver(use_cache=False, translation_server_url="http://127.0.0.1:1969")
+        resolver.translation_server = FailingTranslationClient()
+        resolver._request_text_cached = lambda url: (_ for _ in ()).throw(WebMetadataError("binary PDF"))
+        resolver._request_json_cached = lambda url: {
+            "message": {
+                "items": [
+                    {
+                        "DOI": "10.0000/example",
+                        "title": ["Reliable Crossref Result"],
+                        "author": [{"given": "Ada", "family": "Lovelace"}],
+                        "issued": {"date-parts": [[2024]]},
+                    }
+                ]
+            }
+        }
+
+        result = resolver.resolve(
+            SourceInput(url="https://example.test/files/paper.pdf", title="Reliable Crossref Result")
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["metadata_provider"], "Crossref")
+        self.assertNotIn("warnings", result)
+        self.assertNotIn("warning_details", result)
+        self.assertEqual(
+            [detail["code"] for detail in result["fallback_warning_details"]],
+            ["file_download_url_not_canonical", "translation_server_failed"],
+        )
+        self.assertIn("file, download endpoint", result["fallback_warnings"][0])
+        self.assertEqual(result["resolution_quality"], "resolved_public")
+
+    def test_file_download_warning_remains_active_when_crossref_metadata_is_partial(self):
+        class FailingTranslationClient:
+            def translate_url(self, url):
+                raise WebMetadataError("Translation server returned no translated items.")
+
+        resolver = WebMetadataResolver(use_cache=False, translation_server_url="http://127.0.0.1:1969")
+        resolver.translation_server = FailingTranslationClient()
+        resolver._request_text_cached = lambda url: (_ for _ in ()).throw(WebMetadataError("binary PDF"))
+        resolver._request_json_cached = lambda url: {
+            "message": {
+                "items": [
+                    {
+                        "DOI": "10.0000/example",
+                        "title": ["Reliable Crossref Result"],
+                    }
+                ]
+            }
+        }
+
+        result = resolver.resolve(
+            SourceInput(url="https://example.test/files/paper.pdf", title="Reliable Crossref Result")
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["metadata_provider"], "Crossref")
+        self.assertEqual(result["warning_details"][0]["code"], "file_download_url_not_canonical")
+        self.assertEqual(result["fallback_warning_details"][0]["code"], "translation_server_failed")
+        self.assertEqual(result["resolution_quality"], "resolved_partial")
+
     def test_supplied_year_rejects_same_title_wrong_year_candidate(self):
         resolver = WebMetadataResolver(use_cache=False)
         resolver._request_text_cached = lambda url: (_ for _ in ()).throw(WebMetadataError("binary PDF"))
