@@ -141,10 +141,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     bibliography = subparsers.add_parser(
         "bibliography",
-        help="Resolve a source list or references markdown into cleaned markdown and BibTeX files.",
+        help="Resolve a structured JSON/JSONL source list into cleaned markdown and BibTeX files.",
     )
     add_runtime_args(bibliography, suppress_defaults=True)
-    bibliography.add_argument("input", help="JSON/JSONL source list or references markdown file.")
+    bibliography.add_argument("input", help="Structured JSON or JSONL source list.")
     bibliography.add_argument("--style", default="apa", help="CSL style name, such as apa or chicago-note-bibliography.")
     bibliography.add_argument("--markdown-output", help="Cleaned markdown path. Defaults to INPUT_STEM_CLEANED.md.")
     bibliography.add_argument("--bibtex-output", help="BibTeX path. Defaults to INPUT_STEM.bib.")

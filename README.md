@@ -61,7 +61,6 @@ yada resolve --url "https://example.org/paper.pdf" --title "Exact paper title fr
 yada cite --doi "10.1364/oe.442532" --bibtex-only --key swagel2021linear
 yada batch sources.json
 yada batch sources.json --output yada_results.json
-yada bibliography REFERENCES.md
 yada bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib
 yada doctor
 yada setup
@@ -120,14 +119,13 @@ Batch output includes `resolution_quality_counts`, `needs_review`, and `warnings
 
 ## Bibliography workflow
 
-Use `yada bibliography` when an agent needs cleaned bibliography artifacts from a structured source list or a references markdown draft. The command reuses batch resolution, then writes cleaned markdown and BibTeX files while still printing a structured JSON result.
+Use `yada bibliography` when an agent needs cleaned bibliography artifacts from a structured source list. The command reuses batch resolution, then writes cleaned markdown and BibTeX files while still printing a structured JSON result.
 
 ```powershell
-yada bibliography agent_testing\REFERENCES.md
 yada bibliography agent_testing\yada_sources.json --markdown-output agent_testing\REFERENCES_CLEANED.md --bibtex-output agent_testing\REFERENCES.bib
 ```
 
-For JSON and JSONL input, entries use the same fields as `yada batch`, plus optional `section` and `summary` fields for cleaned markdown output. For markdown input, Yada conservatively recognizes `##` section headings, `###` source headings, `**Citation:**` lines, and `**Link:**` lines. Default output paths are `INPUT_STEM_CLEANED.md` and `INPUT_STEM.bib`. The BibTeX file includes resolved entries only; unresolved or invalid entries stay visible in the cleaned markdown and JSON result.
+Input must be JSON or JSONL. Entries use the same fields as `yada batch`, plus optional `section` and `summary` fields for cleaned markdown output. Default output paths are `INPUT_STEM_CLEANED.md` and `INPUT_STEM.bib`. The BibTeX file includes resolved entries only; unresolved or invalid entries stay visible in the cleaned markdown and JSON result.
 
 ## Direct Venue Support
 

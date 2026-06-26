@@ -186,51 +186,23 @@ class CliTest(unittest.TestCase):
                 if path.exists():
                     os.remove(path)
 
-    def test_bibliography_parses_references_markdown(self):
+    def test_bibliography_rejects_markdown_input(self):
         source = Path(__file__).with_name("_references_fixture.md")
-        markdown = Path(__file__).with_name("_references_cleaned.md")
-        bibtex = Path(__file__).with_name("_references.bib")
         source.write_text(
-            "\n".join(
-                [
-                    "# Literature",
-                    "",
-                    "## Tools",
-                    "",
-                    '### Zotero -- "Zotero Quick Start Guide" (2026)',
-                    "",
-                    "**Citation:** Corporation for Digital Scholarship, 2026.",
-                    "**Link:** https://www.zotero.org/support/quick_start_guide",
-                    "",
-                    "A short summary for the cleaned bibliography.",
-                ]
-            ),
+            "# Literature\n\n### Zotero -- \"Zotero Quick Start Guide\" (2026)\n",
             encoding="utf-8",
         )
-        output = io.StringIO()
+        error = io.StringIO()
         try:
-            with contextlib.redirect_stdout(output):
-                code = main(
-                    [
-                        "--demo",
-                        "bibliography",
-                        str(source),
-                        "--markdown-output",
-                        str(markdown),
-                        "--bibtex-output",
-                        str(bibtex),
-                    ]
-                )
-            payload = json.loads(output.getvalue())
-            self.assertEqual(code, 0)
-            self.assertEqual(payload["count"], 1)
-            self.assertIn("Tools", markdown.read_text(encoding="utf-8"))
-            self.assertIn("A short summary", markdown.read_text(encoding="utf-8"))
-            self.assertIn("@misc{scholarshipZoteroQuick2026", bibtex.read_text(encoding="utf-8"))
+            with self.assertRaises(SystemExit) as exc:
+                with contextlib.redirect_stderr(error):
+                    main(["--demo", "bibliography", str(source)])
+
+            self.assertEqual(exc.exception.code, 2)
+            self.assertIn("structured JSON or JSONL", error.getvalue())
         finally:
-            for path in (source, markdown, bibtex):
-                if path.exists():
-                    os.remove(path)
+            if source.exists():
+                os.remove(source)
 
     def test_doctor_reports_zotero_setup_status(self):
         output = io.StringIO()

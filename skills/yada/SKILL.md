@@ -46,7 +46,6 @@ python scripts/yada_cite.py cite --url "https://example.org/page" --translation-
 python scripts/yada_cite.py resolve --title "Analysis of complex multidimensional optical spectra by linear prediction"
 python scripts/yada_cite.py batch sources.json
 python scripts/yada_cite.py batch sources.json --output yada_results.json
-python scripts/yada_cite.py bibliography REFERENCES.md
 python scripts/yada_cite.py bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib
 python scripts/yada_cite.py doctor
 python scripts/yada_cite.py setup
@@ -74,7 +73,7 @@ For `resolve`, also use:
 - `csl_json`
 - `bibtex`
 
-For high-level reference files, use `bibliography` with either the same JSON/JSONL input accepted by `batch` or a references markdown file. Markdown parsing is intentionally conservative: it recognizes `##` sections, `###` source headings, `**Citation:**`, and `**Link:**`. The command writes cleaned markdown and BibTeX files, defaulting to `INPUT_STEM_CLEANED.md` and `INPUT_STEM.bib`, and prints JSON with per-item statuses. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON for review.
+For high-level reference files, use `bibliography` with the same structured JSON/JSONL input accepted by `batch`. Do not pass raw markdown notes to `bibliography`; create a JSON/JSONL source list first. The command writes cleaned markdown and BibTeX files, defaulting to `INPUT_STEM_CLEANED.md` and `INPUT_STEM.bib`, and prints JSON with per-item statuses. The BibTeX file includes resolved entries only; unresolved or invalid entries remain in the cleaned markdown and JSON for review.
 
 ## Runtime
 
