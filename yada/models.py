@@ -10,20 +10,28 @@ class SourceInput:
     url: str | None = None
     arxiv: str | None = None
     title: str | None = None
+    authors: tuple[str, ...] = ()
+    year: str | None = None
+    container: str | None = None
     item_key: str | None = None
 
-    def as_dict(self) -> dict[str, str]:
-        return {
+    def as_dict(self) -> dict[str, Any]:
+        payload = {
             key: value
             for key, value in {
                 "doi": self.doi,
                 "url": self.url,
                 "arxiv": self.arxiv,
                 "title": self.title,
+                "year": self.year,
+                "container": self.container,
                 "item_key": self.item_key,
             }.items()
             if value
         }
+        if self.authors:
+            payload["authors"] = list(self.authors)
+        return payload
 
     def primary_query(self) -> str:
         for value in (self.item_key, self.doi, self.arxiv, self.url, self.title):

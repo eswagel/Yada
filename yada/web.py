@@ -47,14 +47,17 @@ class WebMetadataResolver:
                 mode=self.mode,
                 message="Zotero translation-server returned multiple possible items. Choose one rather than guessing.",
             )
-        except WebMetadataError as exc:
+        except _METADATA_FAILURES as exc:
             return unresolved_response(source, mode=self.mode, message=str(exc))
 
         result = resolved_response(source, item, mode=self.mode, style=style)
         result["resolved_by"] = "web-metadata"
         result["metadata_provider"] = item.raw.get("metadata_provider", "Crossref")
         result["zotero_item_id"] = None
-        result["message"] = "Resolved from public metadata. Verify against publisher metadata for final manuscripts."
+        if result["metadata_provider"] == "Supplied metadata":
+            result["message"] = "Resolved from caller-supplied metadata after public lookup failed. Verify supplied fields."
+        else:
+            result["message"] = "Resolved from public metadata. Verify against publisher metadata for final manuscripts."
         return result
 
     def bibliography(self, item_keys: list[str], *, style: str = "apa") -> dict:
@@ -70,15 +73,20 @@ class WebMetadataResolver:
 
     def _resolve_item(self, source: SourceInput) -> ResolvedItem:
         if source.doi:
-            if _is_biorxiv_doi(source.doi):
-                return self._biorxiv_or_medrxiv_work(source.doi)
-            return self._crossref_work(source.doi)
+            try:
+                if _is_biorxiv_doi(source.doi):
+                    return self._biorxiv_or_medrxiv_work(source.doi)
+                return self._crossref_work(source.doi)
+            except WebMetadataError:
+                if supplied := _item_from_supplied_source(source):
+                    return supplied
+                raise
 
         if source.arxiv:
             return self._arxiv_work(source.arxiv)
 
         if source.url:
-            arxiv_id = _arxiv_id_from_text(source.url)
+            arxiv_id = source.arxiv or _arxiv_id_from_text(source.url)
             if arxiv_id:
                 return self._arxiv_work(arxiv_id)
 
@@ -96,21 +104,49 @@ class WebMetadataResolver:
             query = _bibliographic_query_from_url(source.url)
             if query:
                 try:
-                    return self._crossref_query(query)
+                    return self._crossref_query(query, expected_title=source.title, expected_year=source.year)
                 except WebMetadataError:
                     pass
 
             doi = self._doi_from_url(source.url)
             if doi:
-                return self._crossref_work(doi)
+                try:
+                    return self._crossref_work(doi)
+                except WebMetadataError:
+                    if not source.title:
+                        raise
+
+            if source.title:
+                try:
+                    item = self._crossref_query(source.title, expected_title=source.title, expected_year=source.year)
+                    if source.url and not item.url:
+                        item.url = source.url
+                    return item
+                except WebMetadataError:
+                    pass
 
             if self.translation_server:
-                return self._translation_server_work(source.url)
+                try:
+                    return self._translation_server_work(source.url)
+                except WebMetadataError:
+                    if not source.title:
+                        raise
 
-            raise WebMetadataError("Could not extract a DOI or searchable bibliographic token from the URL.")
+            if webpage := self._webpage_work(source.url, expected_title=source.title):
+                return webpage
+
+            if supplied := _item_from_supplied_source(source):
+                return supplied
+
+            raise WebMetadataError("Could not extract enough citation metadata from the URL.")
 
         if source.title:
-            return self._crossref_query(source.title, expected_title=source.title)
+            try:
+                return self._crossref_query(source.title, expected_title=source.title, expected_year=source.year)
+            except WebMetadataError:
+                if supplied := _item_from_supplied_source(source):
+                    return supplied
+                raise
 
         raise WebMetadataError("Web fallback requires a DOI, URL, arXiv ID, or title.")
 
@@ -140,7 +176,12 @@ class WebMetadataResolver:
         data = self._request_json_cached(f"https://api.crossref.org/works/{encoded}")
         return _item_from_crossref(data["message"])
 
-    def _crossref_query(self, query: str, expected_title: str | None = None) -> ResolvedItem:
+    def _crossref_query(
+        self,
+        query: str,
+        expected_title: str | None = None,
+        expected_year: str | None = None,
+    ) -> ResolvedItem:
         params = urllib.parse.urlencode({"rows": "1", "query.bibliographic": query})
         data = self._request_json_cached(f"https://api.crossref.org/works?{params}")
         items = data.get("message", {}).get("items", [])
@@ -154,6 +195,8 @@ class WebMetadataResolver:
                 raise WebMetadataError(
                     f"Crossref candidate title did not match strongly enough ({score:.2f})."
                 )
+        if expected_year and item.year and item.year != expected_year:
+            raise WebMetadataError(f"Crossref candidate year {item.year} did not match supplied year {expected_year}.")
         return item
 
     def _arxiv_work(self, arxiv_id: str) -> ResolvedItem:
@@ -210,8 +253,21 @@ class WebMetadataResolver:
             raise WebMetadataError("Translation server is not configured.")
         return self.translation_server.translate_url(url)
 
+    def _webpage_work(self, url: str, expected_title: str | None = None) -> ResolvedItem | None:
+        try:
+            body = self._request_text_cached(url)
+        except WebMetadataError:
+            return None
+        return _item_from_webpage(body, url, expected_title=expected_title)
+
     def _request_json_cached(self, url: str) -> dict[str, Any]:
-        return json.loads(self._request_text_cached(url))
+        try:
+            data = json.loads(self._request_text_cached(url))
+        except json.JSONDecodeError as exc:
+            raise WebMetadataError(f"Metadata provider returned malformed JSON for {url}: {exc.msg}.") from exc
+        if not isinstance(data, dict):
+            raise WebMetadataError(f"Metadata provider returned unexpected JSON for {url}.")
+        return data
 
     def _request_text_cached(self, url: str) -> str:
         if not self.use_cache:
@@ -229,6 +285,18 @@ class WebMetadataResolver:
 
 class WebMetadataError(RuntimeError):
     pass
+
+
+_METADATA_FAILURES = (
+    WebMetadataError,
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    ET.ParseError,
+    json.JSONDecodeError,
+    UnicodeError,
+)
 
 
 class TranslationAmbiguous(WebMetadataError):
@@ -265,7 +333,10 @@ class TranslationServerClient:
         )
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                return json.loads(response.read().decode("utf-8"))
+                try:
+                    return json.loads(response.read().decode("utf-8"))
+                except json.JSONDecodeError as exc:
+                    raise WebMetadataError("Translation server returned malformed JSON.") from exc
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             if exc.code == 300:
@@ -282,6 +353,11 @@ def _request_text(url: str) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": _user_agent()})
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
+            content_type = response.headers.get_content_type().lower()
+            if content_type in {"application/pdf", "application/octet-stream"}:
+                raise WebMetadataError(
+                    f"URL returned {content_type}; Yada cannot extract citation metadata from binary content."
+                )
             charset = response.headers.get_content_charset() or "utf-8"
             return response.read().decode(charset, errors="replace")
     except (urllib.error.URLError, urllib.error.HTTPError) as exc:
@@ -480,6 +556,8 @@ def _item_from_openreview(note: dict[str, Any], source_url: str) -> ResolvedItem
     year = _year_from_date(str(note.get("pdate") or note.get("cdate") or note.get("tcdate") or ""))
     if not year:
         year = _year_from_date(str(_openreview_value(content.get("year")) or ""))
+    if not year:
+        year = _year_from_date(str(venue))
     url = source_url or f"https://openreview.net/forum?id={note.get('id') or note.get('forum')}"
     citation_key = _citation_key(authors, title, year)
     work = {
@@ -503,6 +581,93 @@ def _item_from_openreview(note: dict[str, Any], source_url: str) -> ResolvedItem
     )
     item.formatted_citation = _formatted_citation(authors, year)
     item.formatted_bibliography_entry = _formatted_bibliography(work, authors, year)
+    item.bibtex = _bibtex(work, citation_key)
+    return item
+
+
+def _item_from_webpage(html_body: str, source_url: str, expected_title: str | None = None) -> ResolvedItem | None:
+    title = (
+        _first_meta(html_body, "citation_title")
+        or _first_meta(html_body, "dc.title")
+        or _first_meta(html_body, "og:title", attr="property")
+        or _first_meta(html_body, "twitter:title")
+        or _html_title(html_body)
+        or expected_title
+    )
+    if not title:
+        return None
+    if expected_title and _title_similarity(expected_title, title) < 0.5:
+        title = expected_title
+
+    authors = _all_meta(html_body, "citation_author")
+    if not authors:
+        if author := _first_meta(html_body, "author"):
+            authors = _split_web_authors(author)
+    authors = [_clean_text(author) for author in authors if _clean_text(author)]
+
+    date = (
+        _first_meta(html_body, "citation_publication_date")
+        or _first_meta(html_body, "article:published_time", attr="property")
+        or _first_meta(html_body, "dc.date")
+        or _first_meta(html_body, "date")
+    )
+    year = _year_from_date(date)
+    site = _first_meta(html_body, "og:site_name", attr="property") or urllib.parse.urlsplit(source_url).netloc
+    citation_key = _citation_key(authors, title, year)
+    work = {
+        "title": [title],
+        "author": [_name_to_crossref_author(author) for author in authors],
+        "published-online": {"date-parts": [[year]]} if year else {},
+        "container-title": [site],
+        "URL": source_url,
+        "type": "webpage",
+    }
+    item = ResolvedItem(
+        zotero_item_id=None,
+        citation_key=citation_key,
+        title=title,
+        authors=authors,
+        year=year,
+        doi=None,
+        url=source_url,
+        csl_json=_crossref_to_csl(work, citation_key),
+        raw={"metadata_provider": "Web page metadata", "site": site},
+    )
+    item.formatted_citation = _formatted_citation(authors, year) or f"({title})"
+    item.formatted_bibliography_entry = _formatted_bibliography(work, authors, year)
+    item.bibtex = _bibtex(work, citation_key)
+    return item
+
+
+def _item_from_supplied_source(source: SourceInput) -> ResolvedItem | None:
+    if not source.title:
+        return None
+    if not any((source.authors, source.year, source.container, source.url, source.doi)):
+        return None
+    authors = list(source.authors)
+    citation_key = _citation_key(authors, source.title, source.year)
+    work = {
+        "title": [source.title],
+        "author": [_name_to_crossref_author(author) for author in authors],
+        "published-online": {"date-parts": [[source.year]]} if source.year else {},
+        "container-title": [source.container] if source.container else [],
+        "DOI": source.doi or "",
+        "URL": source.url or (f"https://doi.org/{source.doi}" if source.doi else None),
+        "type": "webpage" if source.url and not source.doi else "article",
+    }
+    item = ResolvedItem(
+        zotero_item_id=None,
+        citation_key=citation_key,
+        title=source.title,
+        authors=authors,
+        year=source.year,
+        doi=source.doi,
+        url=work["URL"],
+        csl_json=_crossref_to_csl(work, citation_key),
+        raw={"metadata_provider": "Supplied metadata"},
+    )
+    item.formatted_citation = _formatted_citation(authors, source.year) or f"({source.title})"
+    item.formatted_bibliography_entry = _formatted_bibliography(work, authors, source.year)
     item.bibtex = _bibtex(work, citation_key)
     return item
 
@@ -548,6 +713,7 @@ def _formatted_bibliography(work: dict[str, Any], authors: list[str], year: str 
     issue = work.get("issue")
     page = work.get("page")
     doi = _clean_doi(work.get("DOI", ""))
+    url = work.get("URL")
 
     parts = []
     if author_text:
@@ -566,6 +732,8 @@ def _formatted_bibliography(work: dict[str, Any], authors: list[str], year: str 
         parts.append(f"{journal_part}.")
     if doi:
         parts.append(f"https://doi.org/{doi}")
+    elif url:
+        parts.append(str(url))
     return " ".join(parts)
 
 
@@ -619,6 +787,39 @@ def _openreview_id_from_url(url: str) -> str | None:
         return None
     query = urllib.parse.parse_qs(parsed.query)
     return query.get("id", [None])[0]
+
+
+def _first_meta(html_body: str, name: str, *, attr: str = "name") -> str | None:
+    values = _all_meta(html_body, name, attr=attr)
+    return values[0] if values else None
+
+
+def _all_meta(html_body: str, name: str, *, attr: str = "name") -> list[str]:
+    values = []
+    pattern = rf"<meta\b(?=[^>]*\b{attr}=[\"']{re.escape(name)}[\"'])(?=[^>]*\bcontent=[\"']([^\"']+)[\"'])[^>]*>"
+    for match in re.finditer(pattern, html_body, flags=re.IGNORECASE):
+        values.append(_clean_text(html.unescape(match.group(1))))
+    reverse = rf"<meta\b(?=[^>]*\bcontent=[\"']([^\"']+)[\"'])(?=[^>]*\b{attr}=[\"']{re.escape(name)}[\"'])[^>]*>"
+    for match in re.finditer(reverse, html_body, flags=re.IGNORECASE):
+        value = _clean_text(html.unescape(match.group(1)))
+        if value not in values:
+            values.append(value)
+    return values
+
+
+def _html_title(html_body: str) -> str | None:
+    match = re.search(r"<title[^>]*>(.*?)</title>", html_body, flags=re.IGNORECASE | re.DOTALL)
+    if not match:
+        return None
+    return _clean_text(html.unescape(re.sub(r"<[^>]+>", "", match.group(1))))
+
+
+def _split_web_authors(value: str) -> list[str]:
+    return [author.strip() for author in re.split(r";|\s+and\s+|,\s*(?=[A-Z][A-Za-z.-]+(?:\s|$))", value) if author.strip()]
+
+
+def _clean_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip()
 
 
 def _format_authors_apa(authors: list[str]) -> str:

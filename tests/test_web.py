@@ -1,7 +1,11 @@
 import unittest
+from unittest.mock import patch
 
+import yada.web as web
+from yada.models import SourceInput
 from yada.web import (
     WebMetadataResolver,
+    WebMetadataError,
     TranslationAmbiguous,
     TranslationServerClient,
     _arxiv_id_from_text,
@@ -9,12 +13,39 @@ from yada.web import (
     _item_from_bibtex,
     _item_from_crossref,
     _item_from_openreview,
+    _item_from_webpage,
     _item_from_zotero_translation,
     _openreview_id_from_url,
     _extract_pmlr_bibtex,
     _split_biorxiv_authors,
     _title_similarity,
 )
+
+
+class FakeHeaders:
+    def __init__(self, content_type):
+        self.content_type = content_type
+
+    def get_content_type(self):
+        return self.content_type
+
+    def get_content_charset(self):
+        return None
+
+
+class FakeResponse:
+    def __init__(self, content_type, body=b""):
+        self.headers = FakeHeaders(content_type)
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return None
+
+    def read(self):
+        return self.body
 
 
 class WebMetadataTest(unittest.TestCase):
@@ -164,6 +195,118 @@ class WebMetadataTest(unittest.TestCase):
         self.assertEqual(_openreview_id_from_url(url), "abc123")
         self.assertEqual(item.raw["metadata_provider"], "OpenReview")
         self.assertEqual(item.formatted_citation, "(Ramasesh & Lewkowycz, 2022)")
+
+    def test_malformed_crossref_json_returns_unresolved(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_text_cached = lambda url: "{not-json"
+
+        result = resolver.resolve(SourceInput(doi="10.0000/bad-json"))
+
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("malformed JSON", result["message"])
+
+    def test_malformed_provider_payload_returns_unresolved(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_json_cached = lambda url: {"message": {"items": [{"author": [None]}]}}
+
+        result = resolver.resolve(SourceInput(title="Broken provider payload"))
+
+        self.assertEqual(result["status"], "unresolved")
+
+    def test_pdf_response_is_structured_unresolved(self):
+        with patch.object(
+            web.urllib.request,
+            "urlopen",
+            return_value=FakeResponse("application/pdf", b"%PDF-1.7"),
+        ):
+            result = WebMetadataResolver(use_cache=False).resolve(
+                SourceInput(url="https://memory.psych.upenn.edu/files/pubs/KahaAdle02.pdf")
+            )
+
+        self.assertEqual(result["status"], "unresolved")
+        self.assertEqual(
+            result["input"],
+            {"url": "https://memory.psych.upenn.edu/files/pubs/KahaAdle02.pdf"},
+        )
+
+    def test_openreview_year_falls_back_to_venue_text(self):
+        item = _item_from_openreview(
+            {
+                "id": "abc123",
+                "content": {
+                    "title": {"value": "Effect of Scale on Catastrophic Forgetting"},
+                    "authors": {"value": ["Vinay Ramasesh"]},
+                    "venue": {"value": "ICLR 2022 Poster"},
+                },
+            },
+            "https://openreview.net/forum?id=abc123",
+        )
+
+        self.assertEqual(item.year, "2022")
+
+    def test_webpage_metadata_maps_to_url_citation(self):
+        html = """<html><head>
+          <meta property="og:title" content="Toy Models of Superposition">
+          <meta property="og:site_name" content="Transformer Circuits Thread">
+          <meta name="author" content="Nelson Elhage and Chris Olah">
+          <meta property="article:published_time" content="2022-09-14">
+        </head></html>"""
+
+        item = _item_from_webpage(html, "https://transformer-circuits.pub/2022/toy_model/index.html")
+
+        self.assertEqual(item.raw["metadata_provider"], "Web page metadata")
+        self.assertEqual(item.year, "2022")
+        self.assertIn("https://transformer-circuits.pub/2022/toy_model/index.html", item.formatted_bibliography_entry)
+
+    def test_supplied_metadata_fallback_resolves_known_pdf(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_text_cached = lambda url: (_ for _ in ()).throw(WebMetadataError("binary PDF"))
+        resolver._request_json_cached = lambda url: (_ for _ in ()).throw(WebMetadataError("provider unavailable"))
+
+        result = resolver.resolve(
+            SourceInput(
+                url="https://memory.psych.upenn.edu/files/pubs/KahaAdle02.pdf",
+                title="Note on the power law of forgetting",
+                authors=("Michael J. Kahana", "M. Adler"),
+                year="2002",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["metadata_provider"], "Supplied metadata")
+        self.assertEqual(result["formatted_citation"], "(Kahana & Adler, 2002)")
+
+    def test_supplied_year_rejects_same_title_wrong_year_candidate(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_text_cached = lambda url: (_ for _ in ()).throw(WebMetadataError("binary PDF"))
+        resolver._request_json_cached = lambda url: {
+            "message": {
+                "items": [
+                    {
+                        "DOI": "10.1101/173765",
+                        "title": ["Note on the power law of forgetting"],
+                        "author": [
+                            {"given": "Michael J.", "family": "Kahana"},
+                            {"given": "M.", "family": "Adler"},
+                        ],
+                        "issued": {"date-parts": [[2017]]},
+                    }
+                ]
+            }
+        }
+
+        result = resolver.resolve(
+            SourceInput(
+                url="https://memory.psych.upenn.edu/files/pubs/KahaAdle02.pdf",
+                title="Note on the power law of forgetting",
+                authors=("Michael J. Kahana", "M. Adler"),
+                year="2002",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["metadata_provider"], "Supplied metadata")
+        self.assertEqual(result["year"], "2002")
 
 
 if __name__ == "__main__":
