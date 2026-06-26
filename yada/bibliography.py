@@ -34,7 +34,12 @@ def build_bibliography(
         batch.get("warnings_by_key", {}),
         batch.get("warning_details_by_key", {}),
     )
-    bibtex = bibliography_bibtex(resolved)
+    bibtex = bibliography_bibtex(
+        resolved,
+        batch.get("needs_review", []),
+        batch.get("warnings_by_key", {}),
+        batch.get("warning_details_by_key", {}),
+    )
 
     if markdown_output:
         markdown_output.parent.mkdir(parents=True, exist_ok=True)
@@ -239,9 +244,116 @@ def markdown_for_unresolved(result: dict) -> list[str]:
     return lines
 
 
-def bibliography_bibtex(results: list[dict]) -> str:
-    entries = [str(result["bibtex"]).strip() for result in results if result.get("bibtex")]
+def bibliography_bibtex(
+    results: list[dict],
+    needs_review: list[dict] | None = None,
+    warnings_by_key: dict | None = None,
+    warning_details_by_key: dict | None = None,
+) -> str:
+    review_by_key = review_items_by_key(needs_review or [])
+    entries = []
+    for result in results:
+        if not result.get("bibtex"):
+            continue
+        comments = bibtex_review_comments(
+            result,
+            review_by_key.get(result_key(result), {}),
+            warnings_by_key or {},
+            warning_details_by_key or {},
+        )
+        entry = str(result["bibtex"]).strip()
+        entries.append("\n".join([*comments, entry]) if comments else entry)
     return "\n\n".join(entries).rstrip() + ("\n" if entries else "")
+
+
+def review_items_by_key(needs_review: list[dict]) -> dict[str, dict]:
+    return {str(item.get("key")): item for item in needs_review if item.get("key") is not None}
+
+
+def result_key(result: dict) -> str:
+    for key in ("key", "citation_key"):
+        if result.get(key):
+            return str(result[key])
+    return str(result.get("index", "unknown"))
+
+
+def bibtex_review_comments(
+    result: dict,
+    review_item: dict,
+    warnings_by_key: dict,
+    warning_details_by_key: dict,
+) -> list[str]:
+    if result.get("status") != "resolved":
+        return []
+
+    reasons = bibtex_review_reasons(result, review_item, warnings_by_key, warning_details_by_key)
+    actions = bibtex_review_actions(result, warning_details_by_key)
+    if not reasons:
+        return []
+
+    lines = [f"% Yada review: {bibtex_comment_text('; '.join(reasons))}"]
+    if actions:
+        lines.append(f"% Yada action: {bibtex_comment_text('; '.join(actions))}")
+    return lines
+
+
+def bibtex_review_reasons(
+    result: dict,
+    review_item: dict,
+    warnings_by_key: dict,
+    warning_details_by_key: dict,
+) -> list[str]:
+    key = result_key(result)
+    reasons = []
+    quality = result.get("resolution_quality") or review_item.get("resolution_quality")
+    if quality in {"resolved_partial", "resolved_supplied"}:
+        reasons.append(str(quality))
+    for reason in review_item.get("reasons", []):
+        label = review_reason_label(reason)
+        if label != "warnings":
+            reasons.append(label)
+    if result.get("supplied_fields_used"):
+        fields = ", ".join(str(field) for field in result["supplied_fields_used"])
+        reasons.append(f"supplied fields filled: {fields}")
+    if not result.get("authors"):
+        reasons.append("missing author")
+    if not result.get("year"):
+        reasons.append("missing year")
+    warning_details = result.get("warning_details") or warning_details_by_key.get(key, [])
+    warning_codes = [str(detail.get("code") or "warning") for detail in warning_details if isinstance(detail, dict)]
+    for code in warning_codes:
+        reasons.append(f"warning {code}")
+    if (result.get("warnings") or warnings_by_key.get(key)) and not warning_codes:
+        reasons.append("warnings")
+    return dedupe_preserving_order(reasons)
+
+
+def bibtex_review_actions(result: dict, warning_details_by_key: dict) -> list[str]:
+    key = result_key(result)
+    actions = []
+    for detail in result.get("warning_details") or warning_details_by_key.get(key, []):
+        if not isinstance(detail, dict):
+            continue
+        for action in detail.get("suggested_actions") or []:
+            if action:
+                actions.append(str(action))
+    if result.get("metadata_provider") == "Supplied metadata" or result.get("supplied_fields_used"):
+        actions.append("verify supplied fields against the source")
+    return dedupe_preserving_order(actions)
+
+
+def bibtex_comment_text(text: str) -> str:
+    return " ".join(text.replace("%", "percent").split())
+
+
+def dedupe_preserving_order(values: list[str]) -> list[str]:
+    seen = set()
+    deduped = []
+    for value in values:
+        if value and value not in seen:
+            deduped.append(value)
+            seen.add(value)
+    return deduped
 
 
 def section_from_result(result: dict) -> str | None:

@@ -432,6 +432,7 @@ class CliTest(unittest.TestCase):
         entries = [
             {"key": "supplied", "title": "Supplied Source"},
             {"key": "partial", "title": "Partial Source"},
+            {"key": "strong", "title": "Strong Source"},
             {"key": "unresolved", "title": "Unresolved Source"},
         ]
         try:
@@ -454,10 +455,22 @@ class CliTest(unittest.TestCase):
             self.assertIn("**unresolved:** unresolved", cleaned)
             self.assertEqual(result["resolution_quality_counts"]["resolved_supplied"], 1)
             self.assertEqual(result["resolution_quality_counts"]["resolved_partial"], 1)
+            self.assertEqual(result["resolution_quality_counts"]["resolved_public"], 1)
             self.assertEqual(
                 result["warning_details_by_key"]["partial"][0]["code"],
                 "zotero_translation_server_not_configured",
             )
+            references_bib = bibtex.read_text(encoding="utf-8")
+            self.assertIn("% Yada review: resolved_supplied; resolved from supplied metadata", references_bib)
+            self.assertIn("% Yada action: verify supplied fields against the source", references_bib)
+            self.assertIn(
+                "% Yada review: resolved_partial; missing author; missing year; warning zotero_translation_server_not_configured",
+                references_bib,
+            )
+            self.assertIn("% Yada action: Run Yada doctor.", references_bib)
+            self.assertNotIn("@misc{unresolved", references_bib)
+            strong_block = next(block for block in references_bib.strip().split("\n\n") if "@article{strong" in block)
+            self.assertTrue(strong_block.startswith("@article{strong"))
         finally:
             for path in (source, markdown, bibtex, report):
                 if path.exists():
@@ -563,6 +576,20 @@ class ReviewResolver:
                 ],
                 "bibtex": "@misc{partial,\n  title={Partial Source}\n}",
                 "formatted_bibliography_entry": "Partial Source.",
+            }
+        if source.title == "Strong Source":
+            return {
+                "status": "resolved",
+                "mode": self.mode,
+                "style": style,
+                "metadata_provider": "Crossref",
+                "input": {"title": source.title},
+                "citation_key": "strong",
+                "title": source.title,
+                "authors": ["S. Scholar"],
+                "year": "2025",
+                "bibtex": "@article{strong,\n  author={Scholar, S.},\n  title={Strong Source},\n  year={2025}\n}",
+                "formatted_bibliography_entry": "Scholar, S. (2025). Strong Source.",
             }
         return {
             "status": "unresolved",
