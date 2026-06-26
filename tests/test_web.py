@@ -170,6 +170,53 @@ class WebMetadataTest(unittest.TestCase):
         self.assertIn("warnings", result)
         self.assertIn("Zotero translation-server is not configured", result["warnings"][0])
 
+    def test_translation_failure_is_fallback_warning_when_crossref_resolves(self):
+        class FailingTranslationClient:
+            def translate_url(self, url):
+                raise WebMetadataError("Translation server returned no translated items.")
+
+        resolver = WebMetadataResolver(use_cache=False, translation_server_url="http://127.0.0.1:1969")
+        resolver.translation_server = FailingTranslationClient()
+        resolver._request_text_cached = lambda url: "<html><title>Example Page</title></html>"
+        resolver._request_json_cached = lambda url: {
+            "message": {
+                "items": [
+                    {
+                        "DOI": "10.0000/example",
+                        "title": ["Reliable Crossref Result"],
+                        "author": [{"given": "Ada", "family": "Lovelace"}],
+                        "issued": {"date-parts": [[2024]]},
+                    }
+                ]
+            }
+        }
+
+        result = resolver.resolve(
+            SourceInput(url="https://example.test/page", title="Reliable Crossref Result")
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["metadata_provider"], "Crossref")
+        self.assertNotIn("warnings", result)
+        self.assertEqual(result["fallback_warnings"], ["Translation server returned no translated items."])
+        self.assertEqual(result["resolution_quality"], "resolved_public")
+
+    def test_translation_failure_remains_warning_for_webpage_metadata(self):
+        class FailingTranslationClient:
+            def translate_url(self, url):
+                raise WebMetadataError("Translation server returned no translated items.")
+
+        resolver = WebMetadataResolver(use_cache=False, translation_server_url="http://127.0.0.1:1969")
+        resolver.translation_server = FailingTranslationClient()
+        resolver._request_text_cached = lambda url: "<html><title>Example Page</title></html>"
+
+        result = resolver.resolve(SourceInput(url="https://example.test/page"))
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["metadata_provider"], "Web page metadata")
+        self.assertIn("warnings", result)
+        self.assertNotIn("fallback_warnings", result)
+
     def test_pmlr_embedded_bibtex_maps_to_item(self):
         html = """<code class="citecode" id="bibtex">@InProceedings{pmlr-v162-mirzadeh22a,
           title = {Wide Neural Networks Forget Less Catastrophically},

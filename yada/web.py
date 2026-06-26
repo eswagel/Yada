@@ -33,6 +33,8 @@ class WebMetadataResolver:
         self.cache_dir = Path(cache_dir) if cache_dir else _default_cache_dir()
         self.use_cache = use_cache
         self.warnings: list[str] = []
+        self.fallback_warnings: list[str] = []
+        self._pending_fallback_warnings: list[str] = []
         self.translation_server = (
             None
             if translation_server_url in {None, "", "none"}
@@ -41,6 +43,9 @@ class WebMetadataResolver:
 
     def resolve(self, source: SourceInput, *, style: str = "apa", create_minimal: bool = False) -> dict:
         del create_minimal
+        self.warnings = []
+        self.fallback_warnings = []
+        self._pending_fallback_warnings = []
         try:
             item = self._resolve_item(source)
         except TranslationAmbiguous as exc:
@@ -57,8 +62,11 @@ class WebMetadataResolver:
         result["resolved_by"] = "web-metadata"
         result["metadata_provider"] = item.raw.get("metadata_provider", "Crossref")
         result["zotero_item_id"] = None
+        self._classify_pending_fallback_warnings(result["metadata_provider"])
         if self.warnings:
             result["warnings"] = list(dict.fromkeys(self.warnings))
+        if self.fallback_warnings:
+            result["fallback_warnings"] = list(dict.fromkeys(self.fallback_warnings))
         if result["metadata_provider"] == "Supplied metadata":
             result["message"] = "Resolved from caller-supplied metadata after public lookup failed. Verify supplied fields."
         else:
@@ -126,7 +134,7 @@ class WebMetadataResolver:
                 try:
                     return self._translation_server_work(source.url)
                 except WebMetadataError as exc:
-                    self.warnings.append(str(exc))
+                    self._pending_fallback_warnings.append(str(exc))
             else:
                 self._warn_zotero_not_configured()
 
@@ -303,6 +311,15 @@ class WebMetadataResolver:
         except OSError:
             pass
 
+    def _classify_pending_fallback_warnings(self, metadata_provider: str) -> None:
+        if not self._pending_fallback_warnings:
+            return
+        if metadata_provider in _FALLBACK_WARNING_PROVIDERS:
+            self.fallback_warnings.extend(self._pending_fallback_warnings)
+        else:
+            self.warnings.extend(self._pending_fallback_warnings)
+        self._pending_fallback_warnings = []
+
 
 class WebMetadataError(RuntimeError):
     pass
@@ -318,6 +335,15 @@ _METADATA_FAILURES = (
     json.JSONDecodeError,
     UnicodeError,
 )
+
+
+_FALLBACK_WARNING_PROVIDERS = {
+    "arXiv",
+    "PMLR",
+    "OpenReview",
+    "Crossref",
+    "Supplied metadata",
+}
 
 
 class TranslationAmbiguous(WebMetadataError):
