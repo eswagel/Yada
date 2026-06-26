@@ -22,8 +22,8 @@ On macOS/Linux, the same script works with `python3`.
 
 1. For any bibliography/reference-file task or any task with webpage/documentation/software URLs, run `python scripts/yada_cite.py doctor` before resolving sources.
 2. If `doctor` returns `needs_setup` and the task is a bibliography/reference-file task with non-DOI webpage/documentation/software URLs, stop before resolving the full bibliography. Tell the user Yada still works for DOI/arXiv/direct metadata, but webpage citations are less reliable until Zotero translation-server is configured. Route to the Yada Zotero setup workflow.
-3. For multiple sources, fill out a structured JSON/JSONL source list before running Yada. Each entry should include the best available DOI, arXiv ID, URL, exact title, authors, year, venue/container, and desired `key`.
-4. Pass all reliable evidence available. DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
+3. For multiple sources, fill out a structured JSON/JSONL source list before running Yada. Each entry should include the best available DOI, arXiv ID, URL, exact title, authors, year, venue/container, optional `source_type`, and desired `key`.
+4. Pass all reliable evidence available. DOI, arXiv ID, canonical URL, exact title, authors, year, venue, and source-type hint can be combined in one call.
 5. Run `scripts/yada_cite.py cite` for user-facing citation text, `resolve` when the caller needs structured metadata, CSL JSON, or BibTeX, `batch` for multiple source records, or `bibliography` for cleaned Markdown and BibTeX artifacts from a structured source list.
 6. Return the tool output as the source of truth. Do not invent missing citation fields.
 7. For large batch output, use `--output path` so full JSON is saved to disk instead of truncated in terminal logs.
@@ -43,6 +43,7 @@ Use one or more evidence fields per call:
 python scripts/yada_cite.py cite --doi "10.1364/oe.442532"
 python scripts/yada_cite.py cite --url "https://opg.optica.org/oe/fulltext.cfm?uri=oe-29-23-37525"
 python scripts/yada_cite.py resolve --url "https://example.org/paper.pdf" --title "Exact paper title from the draft" --author "First Author" --year 2002
+python scripts/yada_cite.py resolve --url "https://example.org/docs" --title "Library Documentation" --source-type documentation
 python scripts/yada_cite.py cite --url "https://openreview.net/forum?id=..."
 python scripts/yada_cite.py cite --url "https://example.org/page" --translation-server-url "http://127.0.0.1:1969"
 python scripts/yada_cite.py resolve --title "Analysis of complex multidimensional optical spectra by linear prediction"
@@ -53,11 +54,13 @@ python scripts/yada_cite.py doctor
 python scripts/yada_cite.py setup
 ```
 
-Batch input may be a JSON array, an object with `items` or `entries`, or JSONL. Each entry supports `doi`, `url`, `arxiv`, `title`, optional supplied metadata fields `author`/`authors`, `year`, `container`, and optional `key`:
+Batch input may be a JSON array, an object with `items` or `entries`, or JSONL. Each entry supports `doi`, `url`, `arxiv`, `title`, optional supplied metadata fields `author`/`authors`, `year`, `container`, optional `source_type`, and optional `key`. Structured inputs also accept `type` as an alias for `source_type`:
 
 ```json
-{"items":[{"key":"swagel2021linear","doi":"10.1364/oe.442532","title":"Analysis of complex multidimensional optical spectra by linear prediction","authors":["E. Swagel","J. Paul"],"year":"2021","container":"Optics Express"}]}
+{"items":[{"key":"swagel2021linear","doi":"10.1364/oe.442532","title":"Analysis of complex multidimensional optical spectra by linear prediction","authors":["E. Swagel","J. Paul"],"year":"2021","container":"Optics Express"},{"url":"https://example.org/library","title":"Example Library","source_type":"software"}]}
 ```
+
+Use conservative source-type hints such as `software`, `website`, `blog`, `preprint`, `conference`, `article`, or `documentation`. Hints guide CSL/BibTeX rendering for weaker URL or supplied metadata without replacing strong DOI/arXiv metadata; unsupported hints are ignored with a warning.
 
 The script returns JSON. For `cite`, the main fields are:
 

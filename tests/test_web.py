@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import patch
 
@@ -454,6 +455,63 @@ class WebMetadataTest(unittest.TestCase):
         self.assertIn("@misc{", item.bibtex)
         self.assertNotIn("@article{", item.bibtex)
         self.assertIn("url = {https://example.test/docs}", item.bibtex)
+
+    def test_source_type_hint_controls_supplied_csl_type(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_text_cached = lambda url: (_ for _ in ()).throw(WebMetadataError("not fetchable"))
+        resolver._request_json_cached = lambda url: (_ for _ in ()).throw(WebMetadataError("provider unavailable"))
+
+        result = resolver.resolve(
+            SourceInput(
+                title="Synthetic Library Documentation",
+                url="https://example.test/docs",
+                source_type="documentation",
+            )
+        )
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["input"]["source_type"], "documentation")
+        self.assertEqual(result["csl_json"]["type"], "document")
+        self.assertIn("@misc{", result["bibtex"])
+
+    def test_source_type_hint_can_make_webpage_article_like(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_text_cached = lambda url: "<html><title>Workshop Paper</title></html>"
+
+        result = resolver.resolve(SourceInput(url="https://example.test/paper", source_type="conference"))
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["csl_json"]["type"], "paper-conference")
+        self.assertIn("@article{", result["bibtex"])
+
+    def test_source_type_hint_does_not_override_doi_metadata(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_json_cached = lambda url: {
+            "message": {
+                "DOI": "10.0000/example",
+                "type": "journal-article",
+                "title": ["Public Article"],
+                "author": [{"given": "Ada", "family": "Lovelace"}],
+                "issued": {"date-parts": [[2024]]},
+            }
+        }
+
+        result = resolver.resolve(SourceInput(doi="10.0000/example", source_type="website"))
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["csl_json"]["type"], "article-journal")
+        self.assertIn("@article{", result["bibtex"])
+        self.assertNotIn("unsupported_source_type", json.dumps(result.get("warning_details", [])))
+
+    def test_unknown_source_type_hint_warns_without_crashing(self):
+        resolver = WebMetadataResolver(use_cache=False)
+        resolver._request_text_cached = lambda url: "<html><title>Example Page</title></html>"
+
+        result = resolver.resolve(SourceInput(url="https://example.test/page", source_type="pamphlet"))
+
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["warning_details"][-1]["code"], "unsupported_source_type")
+        self.assertEqual(result["csl_json"]["type"], "webpage")
 
     def test_supplied_metadata_fallback_resolves_known_pdf(self):
         resolver = WebMetadataResolver(use_cache=False)

@@ -58,6 +58,7 @@ yada cite --url "https://opg.optica.org/oe/fulltext.cfm?uri=oe-29-23-37525"
 yada cite --arxiv "2107.10724"
 yada resolve --title "Analysis of complex multidimensional optical spectra by linear prediction"
 yada resolve --url "https://example.org/paper.pdf" --title "Exact paper title from the draft" --author "First Author" --year 2002
+yada resolve --url "https://example.org/docs" --title "Library Documentation" --source-type documentation
 yada cite --doi "10.1364/oe.442532" --bibtex-only --key swagel2021linear
 yada batch sources.json
 yada batch sources.json --output yada_results.json
@@ -70,6 +71,7 @@ Useful flags:
 
 - `--bibtex-only`: print only the BibTeX entry.
 - `--key`: override the generated citation key.
+- `--source-type`: optional citation type hint for `resolve`/`cite`, such as `software`, `website`, `blog`, `preprint`, `conference`, `article`, or `documentation`.
 - `--no-cache`: skip metadata cache reads and writes.
 - `--cache-dir`: choose a specific metadata cache directory.
 - `--translation-server-url`: Zotero translation-server base URL, for example `http://127.0.0.1:1969`. Omit to use direct metadata only.
@@ -81,7 +83,7 @@ The default cache lives outside the working repository:
 
 ## Batch citation resolution
 
-Use `yada batch` when an agent has several sources to resolve at once. The input can be a JSON array, an object with `items` or `entries`, or newline-delimited JSON (`.jsonl`). Each entry may include any combination of `doi`, `url`, `arxiv`, and `title`; optional supplied metadata fields `author`/`authors`, `year`, and `container`; plus an optional `key` to override the generated citation key for that item.
+Use `yada batch` when an agent has several sources to resolve at once. The input can be a JSON array, an object with `items` or `entries`, or newline-delimited JSON (`.jsonl`). Each entry may include any combination of `doi`, `url`, `arxiv`, and `title`; optional supplied metadata fields `author`/`authors`, `year`, and `container`; optional `source_type`; plus an optional `key` to override the generated citation key for that item. Structured inputs also accept `type` as an alias for `source_type`.
 
 ```json
 {
@@ -96,7 +98,13 @@ Use `yada batch` when an agent has several sources to resolve at once. The input
     },
     {
       "url": "https://arxiv.org/abs/2107.10724",
-      "title": "Reproducibility of COVID-19 pre-prints"
+      "title": "Reproducibility of COVID-19 pre-prints",
+      "source_type": "preprint"
+    },
+    {
+      "url": "https://example.org/library",
+      "title": "Example Library",
+      "source_type": "software"
     }
   ]
 }
@@ -115,7 +123,7 @@ For large bibliographies, write the full JSON to disk and print only a compact s
 yada batch sources.json --output yada_results.json
 ```
 
-Batch output includes `resolution_quality_counts`, `needs_review`, `warnings_by_key`, and `warning_details_by_key`. `warnings` remains a human-readable string list for compatibility; `warning_details` adds stable `code`, `message`, and `suggested_actions` fields for automation. When public metadata is missing conservative fields, Yada may fill authors, year, title, container, or URL from caller-supplied input and records `supplied_fields_used`, `supplied_fields_unused`, and `metadata_merge` with per-field sources, value-level `field_records`, and `mismatches` when supplied title/authors/year/container values differ from public metadata. Treat `resolved_supplied`, `resolved_partial`, missing authors/year, supplied field fills, and warnings as review items before using the bibliography unattended.
+Batch output includes `resolution_quality_counts`, `needs_review`, `warnings_by_key`, and `warning_details_by_key`. `warnings` remains a human-readable string list for compatibility; `warning_details` adds stable `code`, `message`, and `suggested_actions` fields for automation. When public metadata is missing conservative fields, Yada may fill authors, year, title, container, or URL from caller-supplied input and records `supplied_fields_used`, `supplied_fields_unused`, and `metadata_merge` with per-field sources, value-level `field_records`, and `mismatches` when supplied title/authors/year/container values differ from public metadata. `source_type` hints guide CSL/BibTeX rendering for weaker URL or supplied metadata without replacing strong DOI/arXiv metadata; unsupported hints are ignored with a warning. Treat `resolved_supplied`, `resolved_partial`, missing authors/year, supplied field fills, and warnings as review items before using the bibliography unattended.
 
 ## Bibliography workflow
 
@@ -218,7 +226,7 @@ Preferred flow:
 
 1. For bibliography/reference-file tasks or tasks with webpage/documentation/software URLs, run `yada doctor` before resolving sources.
 2. If `doctor` returns `needs_setup` and the task is a bibliography/reference-file task with non-DOI webpage/documentation/software URLs, stop before resolving the full bibliography and route to Yada Zotero setup.
-3. Pass all reliable evidence available: DOI, arXiv ID, canonical URL, exact title, authors, year, and venue can be combined in one call.
+3. Pass all reliable evidence available: DOI, arXiv ID, canonical URL, exact title, authors, year, venue, and source-type hint can be combined in one call.
 4. Use `yada batch` for multiple sources; inspect each item in `results` independently.
 5. Treat `warnings` and `warning_details` as actionable, especially warnings that Zotero is not configured or that a URL points to a file/download rather than a canonical landing page.
 6. Treat `status: resolved` as usable citation data only after checking provider, title, year, and warnings.

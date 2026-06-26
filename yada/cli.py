@@ -223,6 +223,7 @@ def add_source_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--author", action="append", dest="authors", help="Author name; repeat for multiple authors.")
     parser.add_argument("--year", help="Publication year to use if public metadata cannot resolve the source.")
     parser.add_argument("--container", help="Journal, venue, proceedings, website, or collection title.")
+    parser.add_argument("--source-type", help="Citation type hint, such as software, website, blog, preprint, conference, article, or documentation.")
 
 
 def ensure_source_arg(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
@@ -239,6 +240,7 @@ def source_from_args(args: argparse.Namespace) -> SourceInput:
         authors=tuple(args.authors or ()),
         year=args.year,
         container=args.container,
+        source_type=args.source_type,
     )
 
 
@@ -412,6 +414,7 @@ def resolve_batch_entry(entry: dict, *, index: int, resolver, style: str) -> dic
         authors=tuple(strings_from_entry(entry.get("authors") or entry.get("author"))),
         year=string_or_none(entry.get("year")),
         container=string_or_none(entry.get("container")),
+        source_type=string_or_none(entry.get("source_type") or entry.get("type")),
     )
     if not any((source.doi, source.url, source.arxiv, source.title)):
         return {
@@ -419,7 +422,7 @@ def resolve_batch_entry(entry: dict, *, index: int, resolver, style: str) -> dic
             "status": "invalid",
             "input": {
                 field: entry[field]
-                for field in ("doi", "url", "arxiv", "title", "author", "authors", "year", "container")
+                for field in ("doi", "url", "arxiv", "title", "author", "authors", "year", "container", "source_type", "type")
                 if field in entry
             },
             "message": "Batch entry requires at least one of doi, url, arxiv, or title.",

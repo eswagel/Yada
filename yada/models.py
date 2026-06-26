@@ -13,6 +13,7 @@ class SourceInput:
     authors: tuple[str, ...] = ()
     year: str | None = None
     container: str | None = None
+    source_type: str | None = None
     item_key: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
@@ -25,6 +26,7 @@ class SourceInput:
                 "title": self.title,
                 "year": self.year,
                 "container": self.container,
+                "source_type": self.source_type,
                 "item_key": self.item_key,
             }.items()
             if value
