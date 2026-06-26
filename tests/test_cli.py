@@ -5,7 +5,7 @@ import os
 import shlex
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from yada.bibliography import build_bibliography
 from yada.cli import add_batch_review_summary, check_draft, compact_batch_summary, main
@@ -29,6 +29,56 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('"resolved_by": null', output.getvalue())
         self.assertIn('"message": null', output.getvalue())
+
+    def test_cli_cite_keeps_mismatched_supplied_fields(self):
+        resolver = Mock()
+        resolver.resolve.return_value = {
+            "status": "resolved",
+            "mode": "web-metadata",
+            "style": "apa",
+            "resolved_by": "web-metadata",
+            "metadata_provider": "Crossref",
+            "resolution_quality": "resolved_public",
+            "input": {"doi": "10.0000/example", "title": "Supplied Title"},
+            "formatted_citation": "(Public, 2023)",
+            "formatted_bibliography_entry": "Public Author. (2023). Public Title.",
+            "message": "Resolved from public metadata.",
+            "metadata_merge": {
+                "fields": {"title": "unused_supplied"},
+                "field_records": [
+                    {
+                        "field": "title",
+                        "decision": "kept_public",
+                        "public_value": "Public Title",
+                        "supplied_value": "Supplied Title",
+                        "reason": "Public metadata already included title; Yada kept the public value and ignored the supplied value.",
+                        "mismatch": True,
+                    }
+                ],
+                "mismatches": [
+                    {
+                        "field": "title",
+                        "decision": "kept_public",
+                        "public_value": "Public Title",
+                        "supplied_value": "Supplied Title",
+                        "reason": "Public metadata already included title; Yada kept the public value and ignored the supplied value.",
+                        "mismatch": True,
+                    }
+                ],
+            },
+            "supplied_fields_used": [],
+            "supplied_fields_unused": ["title"],
+            "mismatched_supplied_fields": ["title"],
+        }
+        output = io.StringIO()
+        with patch("yada.cli.WebMetadataResolver", return_value=resolver):
+            with contextlib.redirect_stdout(output):
+                code = main(["--no-cache", "cite", "--doi", "10.0000/example", "--title", "Supplied Title"])
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["mismatched_supplied_fields"], ["title"])
+        self.assertEqual(payload["metadata_merge"]["mismatches"][0]["public_value"], "Public Title")
 
     def test_cli_resolve_key_overrides_provider_keys(self):
         output = io.StringIO()

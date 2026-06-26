@@ -58,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
                 "metadata_merge",
                 "supplied_fields_used",
                 "supplied_fields_unused",
+                "mismatched_supplied_fields",
             ):
                 if result.get(field):
                     cited_result[field] = result[field]
