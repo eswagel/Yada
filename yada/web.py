@@ -76,6 +76,7 @@ class WebMetadataResolver:
         result["metadata_provider"] = item.raw.get("metadata_provider", "Crossref")
         result["zotero_item_id"] = None
         self._classify_pending_file_download_warnings(result)
+        self._apply_source_type_hint(source, item, result)
         self._merge_supplied_metadata(source, item, result)
         self._classify_pending_fallback_warnings(result["metadata_provider"])
         self._attach_warnings(result)
@@ -451,6 +452,24 @@ class WebMetadataResolver:
                     "Keep DOI or arXiv identifiers from public metadata as authoritative when present.",
                 ],
             )
+
+    def _apply_source_type_hint(self, source: SourceInput, item: ResolvedItem, result: dict[str, Any]) -> None:
+        if not source.source_type:
+            return
+        source_type = _normalize_source_type(source.source_type)
+        if not source_type:
+            self._add_warning(
+                "unsupported_source_type",
+                f"Unsupported source_type hint ignored: {source.source_type}.",
+                [
+                    "Use a conservative source_type such as software, website, blog, preprint, conference, article, or documentation.",
+                    "Omit source_type to use Yada's detected source type.",
+                ],
+            )
+            return
+        if not _apply_source_type_hint(item, source_type):
+            return
+        result.update(item.as_dict())
 
 
 class WebMetadataError(RuntimeError):
@@ -1100,6 +1119,51 @@ def _work_from_item(item: ResolvedItem) -> dict[str, Any]:
     return {key: value for key, value in work.items() if value not in (None, "", [])}
 
 
+_SOURCE_TYPE_HINTS = {
+    "article": "article",
+    "article-journal": "article-journal",
+    "blog": "post-weblog",
+    "blogpost": "post-weblog",
+    "conference": "paper-conference",
+    "conferencepaper": "paper-conference",
+    "conference-paper": "paper-conference",
+    "documentation": "document",
+    "document": "document",
+    "paper-conference": "paper-conference",
+    "posted-content": "posted-content",
+    "preprint": "posted-content",
+    "software": "software",
+    "website": "webpage",
+    "webpage": "webpage",
+}
+
+
+def _normalize_source_type(value: str | None) -> str | None:
+    if not value:
+        return None
+    key = re.sub(r"[\s_]+", "-", value.strip().lower())
+    return _SOURCE_TYPE_HINTS.get(key)
+
+
+def _apply_source_type_hint(item: ResolvedItem, source_type: str) -> bool:
+    work = _work_from_item(item)
+    if _work_has_strong_identifier(work):
+        return False
+    if work.get("type") == source_type:
+        return False
+    work["type"] = source_type
+    item.citation_key = item.citation_key or _citation_key(item.authors, item.title, item.year)
+    item.csl_json = _crossref_to_csl(work, item.citation_key)
+    item.formatted_bibliography_entry = _formatted_bibliography(work, item.authors, item.year)
+    item.bibtex = _bibtex(work, item.citation_key)
+    item.raw["source_type"] = source_type
+    return True
+
+
+def _work_has_strong_identifier(work: dict[str, Any]) -> bool:
+    return bool(_clean_doi(work.get("DOI", "")) or work.get("archivePrefix") or work.get("eprint"))
+
+
 def _crossref_to_csl(work: dict[str, Any], citation_key: str) -> dict[str, Any]:
     doi = _clean_doi(work.get("DOI", ""))
     return {
@@ -1195,6 +1259,7 @@ def _bibtex_entry_type(work: dict[str, Any], fields: dict[str, Any]) -> str:
     article_types = {
         "article",
         "article-journal",
+        "conference",
         "conferencepaper",
         "journalarticle",
         "journal-article",
@@ -1207,7 +1272,10 @@ def _bibtex_entry_type(work: dict[str, Any], fields: dict[str, Any]) -> str:
         "blogpost",
         "computerprogram",
         "document",
+        "documentation",
+        "post-weblog",
         "software",
+        "website",
         "webpage",
     }
     if work_type in article_types:

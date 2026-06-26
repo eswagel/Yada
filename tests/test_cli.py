@@ -41,6 +41,24 @@ class CliTest(unittest.TestCase):
         self.assertEqual(payload["csl_json"]["id"], "callerKey")
         self.assertIn("@article{callerKey", payload["bibtex"])
 
+    def test_cli_resolve_accepts_source_type_flag(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(
+                [
+                    "--demo",
+                    "resolve",
+                    "--url",
+                    "https://www.zotero.org/support/quick_start_guide",
+                    "--source-type",
+                    "documentation",
+                ]
+            )
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["input"]["source_type"], "documentation")
+
     def test_check_draft(self):
         draft = Path(__file__).with_name("_draft_fixture.md")
         draft.write_text("Claim text [[cite:doi=10.1103/physrevlett.24.156]].\n", encoding="utf-8")
@@ -90,6 +108,37 @@ class CliTest(unittest.TestCase):
         self.assertIn("@article{ashkin1970", payload["results"][0]["bibtex"])
         self.assertEqual(payload["results"][1]["status"], "unresolved")
         self.assertEqual(payload["results"][2]["status"], "invalid")
+
+    def test_batch_json_accepts_source_type_and_type_alias(self):
+        batch = Path(__file__).with_name("_batch_source_type_fixture.json")
+        batch.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "url": "https://www.zotero.org/support/quick_start_guide",
+                            "source_type": "documentation",
+                        },
+                        {
+                            "url": "https://www.zotero.org/support/quick_start_guide",
+                            "type": "website",
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = main(["--demo", "batch", str(batch)])
+        finally:
+            os.remove(batch)
+
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["results"][0]["input"]["source_type"], "documentation")
+        self.assertEqual(payload["results"][1]["input"]["source_type"], "website")
 
     def test_batch_jsonl_is_supported(self):
         batch = Path(__file__).with_name("_batch_fixture.jsonl")
