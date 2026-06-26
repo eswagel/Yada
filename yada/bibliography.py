@@ -73,6 +73,7 @@ def build_bibliography(
         "status_counts": batch["status_counts"],
         "resolution_quality_counts": batch.get("resolution_quality_counts", {}),
         "needs_review": batch.get("needs_review", []),
+        "high_risk_warning_keys": batch.get("high_risk_warning_keys", batch.get("high_risk_review_keys", [])),
         "high_risk_review_keys": batch.get("high_risk_review_keys", []),
         "warnings_by_key": batch.get("warnings_by_key", {}),
         "warning_details_by_key": batch.get("warning_details_by_key", {}),
@@ -124,7 +125,10 @@ def agent_bibliography_report(result: dict) -> dict:
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "unresolved_keys": unresolved_keys(result.get("results", [])),
         "review_needed_keys": [str(item.get("key")) for item in result.get("needs_review", []) if item.get("key") is not None],
-        "high_risk_review_keys": result.get("high_risk_review_keys", []),
+        "high_risk_warning_keys": result.get(
+            "high_risk_warning_keys",
+            result.get("high_risk_review_keys", []),
+        ),
         "warnings_by_key": result.get("warnings_by_key", {}),
         "warning_details_by_key": result.get("warning_details_by_key", {}),
         "bibtex_quality": result.get("bibtex_quality", empty_bibtex_quality_report()),
@@ -147,11 +151,9 @@ def compact_bibliography_summary(result: dict, report_output: Path | None, agent
         "resolution_status_counts": result.get("resolution_status_counts", empty_resolution_status_counts()),
         "status_counts": result["status_counts"],
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
-        "needs_review": result.get("needs_review", []),
-        "high_risk_review_keys": result.get("high_risk_review_keys", []),
-        "warnings_by_key": result.get("warnings_by_key", {}),
-        "warning_details_by_key": result.get("warning_details_by_key", {}),
-        "bibtex_quality": result.get("bibtex_quality", empty_bibtex_quality_report()),
+        "bibtex_quality": compact_bibtex_quality_summary(
+            result.get("bibtex_quality", empty_bibtex_quality_report())
+        ),
         "agent_summary": agent_bibliography_summary(result),
     }
 
@@ -160,20 +162,25 @@ def agent_bibliography_summary(result: dict) -> dict:
     review_needed_keys = [str(item.get("key")) for item in result.get("needs_review", []) if item.get("key") is not None]
     unresolved = unresolved_keys(result.get("results", []))
     bibtex_quality = result.get("bibtex_quality", empty_bibtex_quality_report())
-    high_risk_review_keys = dedupe_preserving_order(
+    high_risk_warning_keys = [str(key) for key in result.get("high_risk_warning_keys", result.get("high_risk_review_keys", []))]
+    bibtex_quality_keys = [str(key) for key in bibtex_quality.get("affected_keys", [])]
+    attention_keys = dedupe_preserving_order(
         [
             *unresolved,
-            *[str(key) for key in result.get("high_risk_review_keys", [])],
-            *[str(key) for key in bibtex_quality.get("affected_keys", [])],
+            *high_risk_warning_keys,
+            *bibtex_quality_keys,
+            *review_needed_keys,
         ]
     )
-    high_risk_review_key_set = set(high_risk_review_keys)
-    lower_risk_review_keys = [key for key in review_needed_keys if key not in high_risk_review_key_set]
+    high_attention_key_set = set(unresolved) | set(high_risk_warning_keys) | set(bibtex_quality_keys)
+    lower_risk_review_keys = [key for key in review_needed_keys if key not in high_attention_key_set]
     return {
         "entries_written": result.get("resolved_count", 0) if result.get("bibtex_output") else 0,
         "unresolved_keys": unresolved,
         "review_needed_keys": review_needed_keys,
-        "high_risk_review_keys": high_risk_review_keys,
+        "high_risk_warning_keys": high_risk_warning_keys,
+        "bibtex_quality_keys": bibtex_quality_keys,
+        "attention_keys": attention_keys,
         "lower_risk_review_count": len(lower_risk_review_keys),
         "artifacts": {
             "markdown_output": result.get("markdown_output"),
@@ -182,6 +189,15 @@ def agent_bibliography_summary(result: dict) -> dict:
             "agent_report_output": result.get("agent_report_output"),
         },
         "bibtex_quality_status": bibtex_quality.get("status", "ok"),
+        "bibtex_quality_finding_count": len(bibtex_quality.get("findings", [])),
+    }
+
+
+def compact_bibtex_quality_summary(bibtex_quality: dict) -> dict:
+    return {
+        "status": bibtex_quality.get("status", "ok"),
+        "finding_count": len(bibtex_quality.get("findings", [])),
+        "affected_key_count": len(bibtex_quality.get("affected_keys", [])),
     }
 
 

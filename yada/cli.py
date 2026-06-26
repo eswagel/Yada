@@ -470,7 +470,7 @@ def add_batch_review_summary(payload: dict) -> None:
     warning_details_by_key = {}
     fallback_warnings_by_key = {}
     fallback_warning_details_by_key = {}
-    high_risk_review_keys = []
+    high_risk_warning_keys = []
     quality_counts: dict[str, int] = {}
     resolution_status_counts = empty_resolution_status_counts()
     for result in payload["results"]:
@@ -494,7 +494,7 @@ def add_batch_review_summary(payload: dict) -> None:
             }
             if priority_review:
                 review_item["priority_review"] = priority_review
-                high_risk_review_keys.append(identifier)
+                high_risk_warning_keys.append(identifier)
             needs_review.append(review_item)
         if result.get("warnings"):
             warnings_by_key[result_identifier(result)] = result["warnings"]
@@ -507,7 +507,8 @@ def add_batch_review_summary(payload: dict) -> None:
     payload["resolution_quality_counts"] = quality_counts
     payload["resolution_status_counts"] = resolution_status_counts
     payload["needs_review"] = sorted_needs_review(needs_review)
-    payload["high_risk_review_keys"] = dedupe_preserving_order(high_risk_review_keys)
+    payload["high_risk_warning_keys"] = dedupe_preserving_order(high_risk_warning_keys)
+    payload["high_risk_review_keys"] = payload["high_risk_warning_keys"]
     payload["warnings_by_key"] = warnings_by_key
     payload["warning_details_by_key"] = warning_details_by_key
     payload["fallback_warnings_by_key"] = fallback_warnings_by_key
@@ -592,6 +593,10 @@ def compact_batch_summary(result: dict, output: str) -> dict:
         "status_counts": result["status_counts"],
         "resolution_quality_counts": result.get("resolution_quality_counts", {}),
         "needs_review": result.get("needs_review", []),
+        "high_risk_warning_keys": result.get(
+            "high_risk_warning_keys",
+            result.get("high_risk_review_keys", []),
+        ),
         "high_risk_review_keys": result.get("high_risk_review_keys", []),
         "warnings_by_key": result.get("warnings_by_key", {}),
         "warning_details_by_key": result.get("warning_details_by_key", {}),
