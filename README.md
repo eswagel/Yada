@@ -2,7 +2,7 @@
 
 Yada is a small citation plumbing layer for AI agents. The point is to stop agents from hand-writing citations when public metadata services can resolve and format source details.
 
-The current prototype provides:
+The current alpha provides:
 
 - a `yada` CLI for DOI, URL, arXiv ID, and title inputs
 - bundled Codex skills for citing, doctor checks, and Zotero translation-server setup guidance
@@ -36,7 +36,7 @@ macOS/Linux:
 ./bin/yada cite --url "https://opg.optica.org/oe/fulltext.cfm?uri=oe-29-23-37525"
 ```
 
-No runtime dependencies are required beyond Python 3.10+ for the current prototype.
+No runtime dependencies are required beyond Python 3.10+ for the current alpha.
 
 ## Codex skill
 
@@ -139,11 +139,11 @@ Batch output includes stable `resolution_status_counts` for `resolved_public`, `
 Use `yada bibliography` to build cleaned bibliography artifacts from a structured source list. The command reuses batch resolution and prints only a compact summary to stdout.
 
 ```powershell
-yada bibliography agent_testing\yada_sources.json --markdown-output agent_testing\REFERENCES_CLEANED.md --bibtex-output agent_testing\REFERENCES.bib --report-output agent_testing\REFERENCES_REPORT.json
-yada bibliography agent_testing\yada_sources.json --bibtex-output agent_testing\REFERENCES.bib
-yada bibliography agent_testing\yada_sources.json --bibtex-output agent_testing\REFERENCES.bib --agent-report-output agent_testing\REFERENCES_AGENT_REPORT.json
-yada bibliography agent_testing\yada_sources.json --no-report
-yada bibliography agent_testing\yada_sources.json --bibtex-output agent_testing\REFERENCES.bib --progress
+yada bibliography sources.json --markdown-output REFERENCES_CLEANED.md --bibtex-output REFERENCES.bib --report-output REFERENCES_REPORT.json
+yada bibliography sources.json --bibtex-output REFERENCES.bib
+yada bibliography sources.json --bibtex-output REFERENCES.bib --agent-report-output REFERENCES_AGENT_REPORT.json
+yada bibliography sources.json --no-report
+yada bibliography sources.json --bibtex-output REFERENCES.bib --progress
 ```
 
 Input must be JSON or JSONL. Entries use the same fields as `yada batch`, plus optional `section` and `summary` fields for cleaned markdown output. With no output flags, default output paths are `INPUT_STEM_CLEANED.md`, `INPUT_STEM.bib`, and `INPUT_STEM_REPORT.json` for backward compatibility. If any of `--markdown-output`, `--bibtex-output`, or `--report-output` is supplied, Yada writes only the explicitly requested outputs; for example, `--bibtex-output REFERENCES.bib` writes only that BibTeX file. `--agent-report-output` is an additional sidecar and does not change those selection rules. Use `--no-markdown`, `--no-bibtex`, or `--no-report` to remove one of the default outputs without spelling out the remaining paths. The stdout summary reports `null` for outputs that were not written, includes `agent_report_output` when requested, and always includes compact counts, artifact paths, `resolution_status_counts`, a BibTeX quality status/count summary, and `agent_summary`. Agents should lead with `agent_summary.artifacts`, `source_count`, `entries_written`, `unresolved_count`, `unresolved_keys`, `high_risk_warning_keys`, `bibtex_quality_keys`, `attention_keys`, and the terse `review_reasons_by_key`; inspect the full report or optional agent report only for diagnosis. High-risk means high-severity warnings, not every unresolved or quality-review item.

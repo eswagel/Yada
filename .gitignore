@@ -1,3 +1,12 @@
 __pycache__/
 *.py[cod]
 .yada-cache/
+.yada-tools/
+agent_testing/
+
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
