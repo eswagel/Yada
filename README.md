@@ -38,17 +38,45 @@ macOS/Linux:
 
 No runtime dependencies are required beyond Python 3.10+ for the current alpha.
 
-## Codex skill
+## Agent skills
 
-For agent use, install the bundled skills instead of relying on a global CLI:
+For agent use, install the bundled skills instead of relying on a global CLI. The skills are plain `SKILL.md` directories and are intended to work with Codex, Claude Code, and OpenCode. Install by linking them so updates to this checkout are picked up without copying files.
+
+Windows PowerShell:
 
 ```powershell
-New-Item -ItemType Junction -Path "$env:USERPROFILE\.codex\skills\yada" -Target "$PWD\skills\yada"
-New-Item -ItemType Junction -Path "$env:USERPROFILE\.codex\skills\yada-doctor" -Target "$PWD\skills\yada-doctor"
-New-Item -ItemType Junction -Path "$env:USERPROFILE\.codex\skills\yada-zotero-setup" -Target "$PWD\skills\yada-zotero-setup"
+.\scripts\install-agent-skills.ps1
 ```
 
-Then ask Codex to cite with `$yada` or `@Yada`. The skill includes a self-contained citation script, so an agent can resolve DOI/URL citations without a global `yada` command.
+macOS/Linux:
+
+```sh
+sh ./scripts/install-agent-skills.sh
+```
+
+Install one target at a time when preferred:
+
+```powershell
+.\scripts\install-agent-skills.ps1 -Target codex
+.\scripts\install-agent-skills.ps1 -Target claude
+.\scripts\install-agent-skills.ps1 -Target opencode
+```
+
+```sh
+sh ./scripts/install-agent-skills.sh codex
+sh ./scripts/install-agent-skills.sh claude
+sh ./scripts/install-agent-skills.sh opencode
+```
+
+The default global target directories are:
+
+- Codex: `~/.codex/skills`
+- Claude Code: `~/.claude/skills`
+- OpenCode: `$XDG_CONFIG_HOME/opencode/skills` or `~/.config/opencode/skills`
+
+For repo-local testing instead of global install, use `-ProjectLocal` in PowerShell or `PROJECT_LOCAL=1` with the shell script. Use `-Force` or `FORCE=1` only to replace an existing linked skill.
+
+Then ask the agent to cite with Yada, `$yada`, or `@Yada`. The skill includes a self-contained citation script, so an agent can resolve DOI/URL citations without a global `yada` command.
 
 ## Commands
 

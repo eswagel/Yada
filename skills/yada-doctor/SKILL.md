@@ -1,6 +1,9 @@
 ---
 name: yada-doctor
 description: Diagnose whether Yada's Zotero translation-server backend is available and whether bibliography tasks can reliably cite non-DOI webpages. Use when Yada reports needs_setup, when a user asks whether Yada/Zotero citation support is ready, or before citing bibliography/reference files with webpage, documentation, software, publisher landing-page, or other non-DOI URL sources.
+license: MIT
+metadata:
+  compatibility: codex, claude-code, opencode
 ---
 
 # Yada Doctor

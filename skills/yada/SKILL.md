@@ -1,6 +1,9 @@
 ---
 name: yada
 description: Resolve and format citations for URLs, DOIs, publisher article links, and citation placeholders using Yada. Use when a user says "cite using Yada", "cite with @Yada", asks for citations without hand-writing metadata, provides a DOI/URL/arXiv-like source to cite, wants CSL JSON/BibTeX/bibliography output, or needs an agent to delegate citation metadata lookup instead of inventing citation fields. For bibliography/reference-file tasks with non-DOI web pages, run Yada doctor first and route to Yada Zotero setup if doctor reports needs_setup.
+license: MIT
+metadata:
+  compatibility: codex, claude-code, opencode
 ---
 
 # Yada
@@ -92,7 +95,7 @@ For bibliography artifacts, use `bibliography` with the same structured JSON/JSO
 
 ## Runtime
 
-This skill does not require a global `yada` install. Codex runs the bundled Python script as the skill resource; the user should not need to install or call the CLI manually.
+This skill does not require a global `yada` install. The agent should run the bundled Python script as the skill resource; the user should not need to install or call the CLI manually.
 
 Yada works without Zotero out of the box for DOI, arXiv, PMLR, OpenReview, bioRxiv/medRxiv, and supplied metadata. Zotero is required for the reliable workflow when a bibliography/reference-file task includes webpage, documentation, software, publisher landing-page, or other non-DOI URL citations. If `doctor` says Zotero is not configured for that kind of bibliography task, stop and ask before proceeding in degraded mode.
 
