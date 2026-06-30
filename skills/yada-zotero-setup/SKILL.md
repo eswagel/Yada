@@ -1,9 +1,6 @@
 ---
 name: yada-zotero-setup
 description: Set up or explain setup for Yada's optional Zotero translation-server backend. Use when Yada doctor reports needs_setup, when a user asks to enable more reliable Yada citation for webpages/documentation/software/non-DOI URLs, or when an agent must prepare Yada for bibliography tasks with web sources. Detect-only by default; install or start translation-server only after explicit user confirmation.
-license: MIT
-metadata:
-  compatibility: codex, claude-code, opencode
 ---
 
 # Yada Zotero Setup

@@ -1,9 +1,6 @@
 ---
 name: yada
 description: Resolve and format citations for URLs, DOIs, publisher article links, and citation placeholders using Yada. Use when a user says "cite using Yada", "cite with @Yada", asks for citations without hand-writing metadata, provides a DOI/URL/arXiv-like source to cite, wants CSL JSON/BibTeX/bibliography output, or needs an agent to delegate citation metadata lookup instead of inventing citation fields. For bibliography/reference-file tasks with non-DOI web pages, run Yada doctor first and route to Yada Zotero setup if doctor reports needs_setup.
-license: MIT
-metadata:
-  compatibility: codex, claude-code, opencode
 ---
 
 # Yada
